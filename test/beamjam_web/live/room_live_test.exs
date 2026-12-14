@@ -1,0 +1,299 @@
+defmodule BeamjamWeb.RoomLiveTest do
+  use BeamjamWeb.ConnCase
+
+  import Phoenix.LiveViewTest
+  import Beamjam.RoomsFixtures
+
+  alias Beamjam.Rooms
+
+  setup :register_and_log_in_user
+
+  defp create_room(%{scope: scope}) do
+    %{room: room_fixture(scope)}
+  end
+
+  defp youtube_item(video_id, title) do
+    %{
+      "id" => %{"videoId" => video_id},
+      "snippet" => %{
+        "title" => title,
+        "thumbnails" => %{"default" => %{"url" => "https://example.com/#{video_id}.jpg"}}
+      }
+    }
+  end
+
+  describe "Index" do
+    setup [:create_room]
+
+    test "lists rooms", %{conn: conn, room: room} do
+      {:ok, _index_live, html} = live(conn, ~p"/rooms")
+
+      assert html =~ "Rooms"
+      assert html =~ room.name
+      assert html =~ "New room"
+    end
+
+    test "filters rooms through URL params", %{conn: conn, room: room} do
+      query =
+        Plug.Conn.Query.encode(%{
+          "filters" => %{"0" => %{"field" => "name", "op" => "ilike_and", "value" => "no match"}}
+        })
+
+      {:ok, _index_live, html} = live(conn, "/rooms?" <> query)
+
+      refute html =~ room.name
+      assert html =~ "No rooms match your filters."
+    end
+
+    test "sorts rooms through URL params", %{conn: conn, room: room, scope: scope} do
+      _other = room_fixture(scope, %{name: "Aardvark"})
+
+      {:ok, _index_live, html} =
+        live(conn, "/rooms?order_by[]=name&order_directions[]=asc")
+
+      assert elem(:binary.match(html, "Aardvark"), 0) <
+               elem(:binary.match(html, room.name), 0)
+    end
+  end
+
+  describe "Show" do
+    setup [:create_room]
+
+    test "is public: visitors that are not logged in can watch", %{room: room} do
+      {:ok, _show_live, html} = live(build_conn(), ~p"/rooms/#{room.slug}")
+
+      assert html =~ room.name
+      assert html =~ "Search songs"
+      assert html =~ "Nothing queued yet"
+    end
+
+    test "owner sees the edit link", %{conn: conn, room: room} do
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      assert has_element?(show_live, "a[href='/rooms/#{room.slug}/edit']")
+    end
+
+    test "non-owner does not see the edit link", %{room: room} do
+      {:ok, show_live, _html} = live(build_conn(), ~p"/rooms/#{room.slug}")
+
+      refute has_element?(show_live, "a[href='/rooms/#{room.slug}/edit']")
+    end
+
+    test "shares the room link in a modal", %{conn: conn, room: room} do
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      refute has_element?(show_live, "#share-modal")
+
+      html = show_live |> element("#share-room-button") |> render_click()
+
+      assert has_element?(show_live, "#share-modal")
+      assert has_element?(show_live, "#share-url[value*='#{room.slug}']")
+      assert has_element?(show_live, "#copy-share-url")
+      assert html =~ "Anyone with the link"
+
+      show_live |> element("#close-share-modal") |> render_click()
+      refute has_element?(show_live, "#share-modal")
+    end
+
+    test "searches YouTube, paginates and adds a song to the queue", %{
+      conn: conn,
+      room: room
+    } do
+      test_pid = self()
+
+      Req.Test.stub(Beamjam.YouTube, fn conn ->
+        send(test_pid, {:youtube_request, conn.query_params["pageToken"]})
+
+        case conn.query_params["pageToken"] do
+          nil ->
+            Req.Test.json(conn, %{
+              "items" => [youtube_item("vid-1", "First song")],
+              "nextPageToken" => "page-2"
+            })
+
+          "page-2" ->
+            Req.Test.json(conn, %{"items" => [youtube_item("vid-2", "Second song")]})
+        end
+      end)
+
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+      Req.Test.allow(Beamjam.YouTube, self(), show_live.pid)
+
+      html =
+        show_live
+        |> form("#song-search-form", search: %{query: "lofi"})
+        |> render_change()
+
+      assert html =~ "First song"
+      assert has_element?(show_live, "#search-next")
+
+      show_live |> element("#search-next") |> render_click()
+      assert render(show_live) =~ "Second song"
+
+      show_live |> element("#add-song-vid-2") |> render_click()
+      assert has_element?(show_live, "#queue", "Second song")
+      assert [%{title: "Second song"}] = Rooms.list_playlist(room)
+    end
+
+    test "highlights the current song and advances to the next one", %{
+      conn: conn,
+      room: room
+    } do
+      first = room_song_fixture(room, %{title: "First song"})
+      second = room_song_fixture(room, %{title: "Second song"})
+
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      assert has_element?(show_live, "#queue li[data-current]", "First song")
+
+      show_live |> element("#next-button") |> render_click()
+
+      assert has_element?(show_live, "#queue li[data-current]", "Second song")
+      # The whole playlist stays visible.
+      assert has_element?(show_live, "#queue", "First song")
+      assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).id == second.id
+      refute first.id == second.id
+    end
+
+    test "reorders the queue", %{conn: conn, room: room} do
+      first = room_song_fixture(room, %{title: "First song"})
+      second = room_song_fixture(room, %{title: "Second song"})
+
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      show_live
+      |> render_hook("reorder_queue", %{"song_ids" => [second.id, first.id]})
+
+      assert Enum.map(Rooms.list_playlist(room), & &1.title) == ["Second song", "First song"]
+    end
+
+    test "stores the playback position pushed by the player", %{conn: conn, room: room} do
+      song = room_song_fixture(room)
+
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      show_live
+      |> render_hook("playback_position", %{"song_id" => song.id, "seconds" => 12.7})
+
+      assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).playback_seconds == 12
+    end
+
+    test "resumes a song at its saved position", %{conn: conn, room: room} do
+      song = room_song_fixture(room)
+      {:ok, _song} = Rooms.save_song_position(room, song.id, 42)
+
+      {:ok, _show_live, html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      assert html =~ ~s(data-position="42")
+    end
+
+    test "removes a song from the queue", %{conn: conn, room: room} do
+      song = room_song_fixture(room, %{title: "First song"})
+      _second = room_song_fixture(room, %{title: "Second song"})
+
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      assert has_element?(show_live, "#queue", "First song")
+
+      show_live |> element("#remove-song-#{song.id}") |> render_click()
+
+      refute has_element?(show_live, "#queue", "First song")
+      assert Enum.map(Rooms.list_playlist(room), & &1.title) == ["Second song"]
+    end
+
+    test "toggles shuffle and discover room-wide", %{conn: conn, room: room} do
+      room_song_fixture(room)
+
+      Req.Test.stub(Beamjam.YouTube, fn conn ->
+        Req.Test.json(conn, %{"items" => []})
+      end)
+
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+      Req.Test.allow(Beamjam.YouTube, self(), show_live.pid)
+
+      show_live |> element("#shuffle-button") |> render_click()
+      assert has_element?(show_live, "#shuffle-button[aria-pressed='true']")
+      assert Rooms.get_room_by_slug!(room.slug).shuffle
+
+      show_live |> element("#discover-button") |> render_click()
+      assert has_element?(show_live, "#discover-button[aria-pressed='true']")
+      assert Rooms.get_room_by_slug!(room.slug).discover
+      assert has_element?(show_live, "#discover-badge")
+    end
+
+    test "advances automatically when a song ends", %{conn: conn, room: room} do
+      first = room_song_fixture(room, %{title: "First song"})
+      second = room_song_fixture(room, %{title: "Second song"})
+
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      show_live |> render_hook("song_ended", %{"song_id" => first.id})
+      assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).id == second.id
+      assert has_element?(show_live, "#now-playing-title", "Second song")
+
+      # A duplicate end event from another viewer must not skip the next song.
+      show_live |> render_hook("song_ended", %{"song_id" => first.id})
+      assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).id == second.id
+    end
+
+    test "syncs playback state across viewers", %{conn: conn, room: room} do
+      room_song_fixture(room)
+
+      {:ok, show_live_1, _html} = live(conn, ~p"/rooms/#{room.slug}")
+      {:ok, show_live_2, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      show_live_1 |> render_hook("playback", %{"playing" => true})
+
+      assert_push_event(show_live_2, "player:apply", %{playing: true})
+      assert Rooms.get_room_by_slug!(room.slug).is_playing
+    end
+  end
+
+  describe "Form" do
+    setup [:create_room]
+
+    test "creates a room", %{conn: conn} do
+      {:ok, form_live, _html} = live(conn, ~p"/rooms/new")
+
+      assert {:ok, show_live, html} =
+               form_live
+               |> form("#room-form", room: %{name: "Chill vibes"})
+               |> render_submit()
+               |> follow_redirect(conn, ~p"/rooms/chill-vibes")
+
+      assert html =~ "Room created successfully"
+      assert render(show_live) =~ "Chill vibes"
+    end
+
+    test "validates the room form", %{conn: conn} do
+      {:ok, form_live, _html} = live(conn, ~p"/rooms/new")
+
+      html =
+        form_live
+        |> form("#room-form", room: %{name: ""})
+        |> render_change()
+
+      assert html =~ "can&#39;t be blank"
+    end
+
+    test "owner can edit a room", %{conn: conn, room: room} do
+      {:ok, form_live, _html} = live(conn, ~p"/rooms/#{room.slug}/edit")
+
+      assert {:ok, _show_live, html} =
+               form_live
+               |> form("#room-form", room: %{name: "Renamed room"})
+               |> render_submit()
+               |> follow_redirect(conn, ~p"/rooms/renamed-room")
+
+      assert html =~ "Room updated successfully"
+    end
+
+    test "non-owner cannot edit a room", %{room: room} do
+      other_user = Beamjam.AccountsFixtures.user_fixture()
+      conn = log_in_user(build_conn(), other_user)
+
+      assert {:error, {:live_redirect, %{to: "/rooms"}}} =
+               live(conn, ~p"/rooms/#{room.slug}/edit")
+    end
+  end
+end

@@ -1,0 +1,281 @@
+<Layouts.app flash={@flash} current_scope={@current_scope}>
+  <% signed_in = @current_scope && @current_scope.user %>
+
+  <%!-- Hero --%>
+  <section class="relative overflow-hidden rounded-[2rem] border border-white/10 bg-ink px-6 py-12 text-cream shadow-2xl shadow-black/20 sm:px-10 lg:px-12 lg:py-16">
+    <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_12%_0%,rgba(79,70,229,0.42),transparent_45%),radial-gradient(circle_at_88%_18%,rgba(6,182,212,0.22),transparent_42%),radial-gradient(circle_at_55%_110%,rgba(139,92,246,0.3),transparent_48%)]" />
+    <div class="pointer-events-none absolute -right-24 -top-24 size-72 rounded-full border border-white/5" />
+    <div class="pointer-events-none absolute -right-10 -top-10 size-40 rounded-full border border-white/10" />
+
+    <div class="relative grid items-center gap-12 lg:grid-cols-[1.05fr_0.95fr] lg:gap-10">
+      <div>
+        <span class="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.22em] text-cream/75">
+          <span class="relative flex size-2">
+            <span class="absolute inline-flex size-full animate-ping rounded-full bg-brand opacity-75"></span>
+            <span class="relative inline-flex size-2 rounded-full bg-brand"></span>
+          </span>
+          Shared listening rooms
+        </span>
+
+        <h1 class="mt-6 text-5xl font-black leading-[0.95] tracking-tighter text-balance sm:text-6xl xl:text-7xl">
+          The aux cord,<br />
+          <span class="bg-gradient-to-r from-brand via-brand-soft to-jam bg-clip-text text-transparent">
+            shared.
+          </span>
+        </h1>
+
+        <p class="mt-6 max-w-md text-lg leading-8 text-cream/70">
+          Beamjam turns YouTube into a room full of people. Queue tracks, skip together,
+          and keep everyone on the same beat in real time.
+        </p>
+
+        <div class="mt-8 flex flex-wrap items-center gap-3">
+          <.link
+            navigate={~p"/rooms"}
+            class="group inline-flex items-center gap-2 rounded-full bg-cream px-5 py-3 text-sm font-bold text-ink transition duration-300 hover:-translate-y-0.5 hover:bg-white hover:shadow-lg hover:shadow-black/20"
+          >
+            Explore rooms
+            <.icon name="hero-arrow-right" class="size-4 transition group-hover:translate-x-0.5" />
+          </.link>
+          <.link
+            navigate={if signed_in, do: ~p"/rooms/new", else: ~p"/users/register"}
+            class="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-5 py-3 text-sm font-semibold text-cream transition duration-300 hover:-translate-y-0.5 hover:border-white/40 hover:bg-white/10"
+          >
+            <.icon name={if signed_in, do: "hero-plus", else: "hero-sparkles"} class="size-4" />
+            {if signed_in, do: "Create a room", else: "Start for free"}
+          </.link>
+        </div>
+
+        <div class="mt-10 flex flex-wrap gap-x-8 gap-y-3 text-sm text-cream/50">
+          <span class="inline-flex items-center gap-2">
+            <.icon name="hero-bolt" class="size-4 text-jam" /> No downloads
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <.icon name="hero-signal" class="size-4 text-jam" /> Live sync
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <.icon name="hero-globe-alt" class="size-4 text-jam" /> Public rooms
+          </span>
+        </div>
+      </div>
+
+      <%!-- Player mock --%>
+      <div class="relative mx-auto w-full max-w-sm lg:mr-0">
+        <div class="absolute -inset-5 rounded-[2.5rem] bg-gradient-to-tr from-brand/25 via-jam/10 to-echo/25 blur-2xl" />
+
+        <div class="relative overflow-hidden rounded-3xl border border-white/10 bg-ink-soft/90 p-5 shadow-2xl shadow-black/40 backdrop-blur">
+          <div class="flex items-center justify-between">
+            <span class="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-cream/60">
+              <span class="size-1.5 rounded-full bg-emerald-400" /> Live
+            </span>
+            <span class="inline-flex items-center gap-1.5 text-[11px] text-cream/50">
+              <.icon name="hero-user-group" class="size-3.5" /> 8 listening
+            </span>
+          </div>
+
+          <div class="mt-5 flex items-center gap-4">
+            <div class="relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-2xl bg-gradient-to-br from-brand via-brand-soft to-jam">
+              <div class="absolute inset-1 animate-spin-slow rounded-full border border-ink/25 motion-reduce:animate-none">
+                <span class="absolute left-1/2 top-0 size-1.5 -translate-x-1/2 rounded-full bg-ink/40" />
+              </div>
+              <div class="size-8 rounded-full border-2 border-ink/40 bg-ink/10" />
+              <div class="absolute size-2 rounded-full bg-ink/50" />
+            </div>
+
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-base font-bold">Golden Hour</p>
+              <p class="truncate text-xs text-cream/50">Neon Skyline · Night Drive</p>
+              <div class="mt-3 flex h-6 items-end gap-1" aria-hidden="true">
+                <span
+                  :for={
+                    {height, delay} <- [
+                      {10, "0ms"},
+                      {18, "140ms"},
+                      {24, "80ms"},
+                      {14, "220ms"},
+                      {20, "40ms"},
+                      {8, "180ms"}
+                    ]
+                  }
+                  class="w-1 origin-bottom animate-eq rounded-full bg-gradient-to-t from-brand to-jam motion-reduce:animate-none"
+                  style={"height: #{height}px; animation-delay: #{delay}"}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-5">
+            <div class="h-1 overflow-hidden rounded-full bg-white/10">
+              <div class="h-full w-[42%] rounded-full bg-gradient-to-r from-brand to-jam" />
+            </div>
+            <div class="mt-1.5 flex justify-between text-[10px] font-medium text-cream/40">
+              <span>1:38</span>
+              <span>3:52</span>
+            </div>
+          </div>
+
+          <div
+            class="mt-4 flex items-center justify-center gap-5 text-cream/60"
+            aria-hidden="true"
+          >
+            <span class="grid size-8 place-items-center rounded-full transition hover:bg-white/5">
+              <.icon name="hero-backward" class="size-4" />
+            </span>
+            <span class="grid size-10 place-items-center rounded-full bg-cream text-ink shadow-lg shadow-black/30">
+              <.icon name="hero-play-solid" class="size-5" />
+            </span>
+            <span class="grid size-8 place-items-center rounded-full transition hover:bg-white/5">
+              <.icon name="hero-forward" class="size-4" />
+            </span>
+          </div>
+
+          <div class="mt-5 border-t border-white/10 pt-4">
+            <p class="text-[10px] font-bold uppercase tracking-[0.2em] text-cream/40">Up next</p>
+            <div class="mt-2 space-y-1">
+              <div
+                :for={
+                  {title, duration} <- [
+                    {"Slow Motion", "3:24"},
+                    {"Afterglow", "2:58"},
+                    {"Midnight Run", "4:11"}
+                  ]
+                }
+                class="flex items-center gap-3 rounded-xl px-2 py-1.5 text-xs transition hover:bg-white/5"
+              >
+                <span class="grid size-7 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-echo/60 to-brand/40">
+                  <.icon name="hero-musical-note" class="size-3.5" />
+                </span>
+                <span class="min-w-0 flex-1 truncate font-medium text-cream/80">{title}</span>
+                <span class="text-cream/40">{duration}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="absolute -top-3 right-2 rotate-3 animate-float rounded-2xl border border-white/10 bg-ink/95 px-3 py-2 text-[11px] font-medium text-cream shadow-xl backdrop-blur motion-reduce:animate-none sm:-right-5">
+          <span class="mr-1 font-bold text-jam">+</span> Sam queued a track
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <%!-- How it works --%>
+  <section class="mt-20">
+    <div class="max-w-2xl">
+      <p class="text-xs font-bold uppercase tracking-[0.25em] text-brand">How it works</p>
+      <h2 class="mt-3 text-3xl font-black tracking-tight sm:text-4xl">
+        From group chat to group listen in three steps.
+      </h2>
+    </div>
+
+    <div class="mt-8 grid gap-4 md:grid-cols-3">
+      <article class="group relative overflow-hidden rounded-3xl border border-base-300 bg-base-100 p-6 transition duration-300 hover:-translate-y-1 hover:border-brand/40 hover:shadow-xl hover:shadow-brand/5">
+        <span class="absolute right-5 top-4 text-5xl font-black text-base-content/5 transition group-hover:text-brand/10">01</span>
+        <span class="grid size-11 place-items-center rounded-2xl bg-brand/10 text-brand">
+          <.icon name="hero-plus" class="size-5" />
+        </span>
+        <h3 class="mt-5 text-lg font-bold">Open a room</h3>
+        <p class="mt-2 text-sm leading-6 text-base-content/60">
+          Name it, share the link, and everyone lands on the same page. No install, no
+          account required to listen.
+        </p>
+      </article>
+
+      <article class="group relative overflow-hidden rounded-3xl border border-base-300 bg-base-100 p-6 transition duration-300 hover:-translate-y-1 hover:border-echo/40 hover:shadow-xl hover:shadow-echo/5">
+        <span class="absolute right-5 top-4 text-5xl font-black text-base-content/5 transition group-hover:text-echo/10">02</span>
+        <span class="grid size-11 place-items-center rounded-2xl bg-echo/10 text-echo">
+          <.icon name="hero-queue-list" class="size-5" />
+        </span>
+        <h3 class="mt-5 text-lg font-bold">Queue the tracks</h3>
+        <p class="mt-2 text-sm leading-6 text-base-content/60">
+          Search YouTube and drop songs into one shared queue. Every add shows up for
+          everyone instantly.
+        </p>
+      </article>
+
+      <article class="group relative overflow-hidden rounded-3xl border border-base-300 bg-base-100 p-6 transition duration-300 hover:-translate-y-1 hover:border-jam/50 hover:shadow-xl hover:shadow-jam/5">
+        <span class="absolute right-5 top-4 text-5xl font-black text-base-content/5 transition group-hover:text-jam/20">03</span>
+        <span class="grid size-11 place-items-center rounded-2xl bg-jam/15 text-cyan-700">
+          <.icon name="hero-signal" class="size-5" />
+        </span>
+        <h3 class="mt-5 text-lg font-bold">Press play together</h3>
+        <p class="mt-2 text-sm leading-6 text-base-content/60">
+          Playback stays in sync across the room. Hit skip and the next track starts for
+          everybody at once.
+        </p>
+      </article>
+    </div>
+  </section>
+
+  <%!-- Feature grid --%>
+  <section class="mt-20 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div class="rounded-3xl border border-base-300 bg-base-100 p-5 transition hover:border-base-content/20">
+      <span class="grid size-9 place-items-center rounded-xl bg-brand/10 text-brand">
+        <.icon name="hero-queue-list" class="size-4" />
+      </span>
+      <h3 class="mt-3 text-sm font-bold">One shared queue</h3>
+      <p class="mt-1.5 text-sm leading-6 text-base-content/60">
+        Anyone can add a track. The queue updates live for every listener.
+      </p>
+    </div>
+
+    <div class="rounded-3xl border border-base-300 bg-base-100 p-5 transition hover:border-base-content/20">
+      <span class="grid size-9 place-items-center rounded-xl bg-echo/10 text-echo">
+        <.icon name="hero-signal" class="size-4" />
+      </span>
+      <h3 class="mt-3 text-sm font-bold">Same beat everywhere</h3>
+      <p class="mt-1.5 text-sm leading-6 text-base-content/60">
+        Play, pause, and skip stay in sync for everyone in the room.
+      </p>
+    </div>
+
+    <div class="rounded-3xl border border-base-300 bg-base-100 p-5 transition hover:border-base-content/20">
+      <span class="grid size-9 place-items-center rounded-xl bg-jam/15 text-cyan-700">
+        <.icon name="hero-globe-alt" class="size-4" />
+      </span>
+      <h3 class="mt-3 text-sm font-bold">Public rooms</h3>
+      <p class="mt-1.5 text-sm leading-6 text-base-content/60">
+        Browse what other people are playing, or keep your room to yourself.
+      </p>
+    </div>
+
+    <div class="rounded-3xl border border-base-300 bg-base-100 p-5 transition hover:border-base-content/20">
+      <span class="grid size-9 place-items-center rounded-xl bg-emerald-500/10 text-emerald-600">
+        <.icon name="hero-device-phone-mobile" class="size-4" />
+      </span>
+      <h3 class="mt-3 text-sm font-bold">Just a browser</h3>
+      <p class="mt-1.5 text-sm leading-6 text-base-content/60">
+        No app to install. Open the link on any device and you are in.
+      </p>
+    </div>
+  </section>
+
+  <%!-- Closing call to action --%>
+  <section class="relative mt-20 overflow-hidden rounded-[2rem] bg-ink px-6 py-12 text-cream sm:px-12">
+    <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_15%_0%,rgba(79,70,229,0.4),transparent_50%),radial-gradient(circle_at_85%_100%,rgba(6,182,212,0.28),transparent_55%)]" />
+    <div class="pointer-events-none absolute -right-10 -top-16 size-56 rounded-full border-[24px] border-white/5" />
+    <div class="pointer-events-none absolute -bottom-20 right-24 size-40 rounded-full border-[18px] border-white/5" />
+    <div class="relative max-w-2xl">
+      <h2 class="text-3xl font-black tracking-tight sm:text-4xl">Start a room. Pass the aux.</h2>
+      <p class="mt-3 max-w-lg text-base font-medium leading-7 text-cream/70">
+        Your next listening session is one link away. Open a room and let the queue build
+        itself.
+      </p>
+      <div class="mt-7 flex flex-wrap gap-3">
+        <.link
+          navigate={if signed_in, do: ~p"/rooms/new", else: ~p"/users/register"}
+          class="inline-flex items-center gap-2 rounded-full bg-cream px-5 py-3 text-sm font-bold text-ink transition duration-300 hover:-translate-y-0.5 hover:bg-white hover:shadow-lg hover:shadow-black/20"
+        >
+          <.icon name="hero-plus" class="size-4" />
+          {if signed_in, do: "Create a room", else: "Create your account"}
+        </.link>
+        <.link
+          navigate={~p"/rooms"}
+          class="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-5 py-3 text-sm font-bold text-cream transition duration-300 hover:-translate-y-0.5 hover:border-white/40 hover:bg-white/10"
+        >
+          Browse rooms <.icon name="hero-arrow-right" class="size-4" />
+        </.link>
+      </div>
+    </div>
+  </section>
+</Layouts.app>

@@ -1,0 +1,159 @@
+/* See the Tailwind configuration guide for advanced usage
+   https://tailwindcss.com/docs/configuration */
+
+@import "tailwindcss" source(none);
+@import "phoenix-colocated/beamjam/colocated.css";
+@source "../css";
+@source "../js";
+@source "../../lib/beamjam_web";
+/* Required for Tailwind to automatically pick up changes in colocated CSS files in dev */
+@source "../../_build/dev/phoenix-colocated/beamjam/*/";
+
+/* A Tailwind plugin that makes "hero-#{ICON}" classes available.
+   The heroicons installation itself is managed by your mix.exs */
+@plugin "../vendor/heroicons";
+
+/* daisyUI Tailwind Plugin. */
+@plugin "daisyui/packages/bundle/daisyui" {
+  themes: false;
+}
+
+/* daisyUI theme plugin.
+  We ship with two themes, a light one inspired on Phoenix colors and a dark one inspired
+  on Elixir colors. Build your own at: https://daisyui.com/theme-generator/ */
+@plugin "daisyui/packages/bundle/daisyui-theme" {
+  name: "dark";
+  default: false;
+  prefersdark: true;
+  color-scheme: "dark";
+  --color-base-100: oklch(24% 0.02 272);
+  --color-base-200: oklch(28% 0.021 272);
+  --color-base-300: oklch(34% 0.022 272);
+  --color-base-content: oklch(95% 0.008 260);
+  --color-primary: oklch(58.5% 0.233 277.117);
+  --color-primary-content: oklch(97% 0.014 272);
+  --color-secondary: oklch(71.5% 0.143 215.221);
+  --color-secondary-content: oklch(20% 0.03 220);
+  --color-accent: oklch(60.6% 0.25 292.717);
+  --color-accent-content: oklch(97% 0.014 293);
+  --color-neutral: oklch(32% 0.02 272);
+  --color-neutral-content: oklch(96% 0.005 260);
+  --color-info: oklch(68.5% 0.169 237.323);
+  --color-info-content: oklch(97% 0.013 236.62);
+  --color-success: oklch(69.6% 0.17 162.48);
+  --color-success-content: oklch(26% 0.05 163);
+  --color-warning: oklch(76.9% 0.188 70.08);
+  --color-warning-content: oklch(26% 0.06 70);
+  --color-error: oklch(64.5% 0.246 16.439);
+  --color-error-content: oklch(97% 0.015 12.422);
+  --radius-selector: 0.375rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.21875rem;
+  --size-field: 0.21875rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@plugin "daisyui/packages/bundle/daisyui-theme" {
+  name: "light";
+  default: true;
+  prefersdark: false;
+  color-scheme: "light";
+  --color-base-100: oklch(99.5% 0.002 260);
+  --color-base-200: oklch(97% 0.004 260);
+  --color-base-300: oklch(92.5% 0.007 260);
+  --color-base-content: oklch(21% 0.02 270);
+  --color-primary: oklch(51.1% 0.262 276.966);
+  --color-primary-content: oklch(98% 0.01 272);
+  --color-secondary: oklch(44.6% 0.043 257.281);
+  --color-secondary-content: oklch(98% 0.003 248);
+  --color-accent: oklch(60.9% 0.126 221.723);
+  --color-accent-content: oklch(98% 0.01 220);
+  --color-neutral: oklch(27.9% 0.041 260.031);
+  --color-neutral-content: oklch(98% 0.003 248);
+  --color-info: oklch(54.6% 0.245 262.881);
+  --color-info-content: oklch(97% 0.014 254.604);
+  --color-success: oklch(59.6% 0.145 163.225);
+  --color-success-content: oklch(98% 0.014 180.72);
+  --color-warning: oklch(76.9% 0.188 70.08);
+  --color-warning-content: oklch(26% 0.06 70);
+  --color-error: oklch(58.6% 0.253 17.585);
+  --color-error-content: oklch(96% 0.015 12.422);
+  --radius-selector: 0.375rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.21875rem;
+  --size-field: 0.21875rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+/* Add variants based on LiveView classes */
+@custom-variant phx-click-loading (.phx-click-loading&, .phx-click-loading &);
+@custom-variant phx-submit-loading (.phx-submit-loading&, .phx-submit-loading &);
+@custom-variant phx-change-loading (.phx-change-loading&, .phx-change-loading &);
+
+/* Use the data attribute for dark mode  */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* Make LiveView wrapper divs transparent for layout */
+[data-phx-session], [data-phx-teleported-src] { display: contents }
+
+/* Beamjam brand palette and motion. These become regular Tailwind
+   utilities such as bg-brand, text-jam and animate-eq. */
+@theme {
+  --color-brand: #4f46e5;
+  --color-brand-soft: #818cf8;
+  --color-jam: #06b6d4;
+  --color-echo: #8b5cf6;
+  --color-ink: #0b0e1a;
+  --color-ink-soft: #131728;
+  --color-cream: #f4f5fb;
+
+  --animate-eq: eq 1.1s ease-in-out infinite;
+  --animate-float: float 9s ease-in-out infinite;
+  --animate-spin-slow: spin-slow 22s linear infinite;
+  --animate-modal-in: modal-in 150ms ease-out;
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes eq {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes float {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -10px;
+  }
+}
+
+@keyframes spin-slow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* This file is for your main application CSS */
