@@ -43,21 +43,31 @@ defmodule Beamjam.RoomsTest do
       end
     end
 
-    test "list_rooms/1 paginates" do
+    test "list_rooms/2 paginates" do
       scope = user_scope_fixture()
       for i <- 1..12, do: room_fixture(scope, %{name: "Room #{i}"})
 
-      assert {rooms, meta} = Rooms.list_rooms(%{"page" => "1", "page_size" => "10"})
+      assert {rooms, meta} = Rooms.list_rooms(scope, %{"page" => "1", "page_size" => "10"})
       assert length(rooms) == 10
       assert meta.total_count == 12
       assert meta.total_pages == 2
 
-      assert {rooms, meta} = Rooms.list_rooms(%{"page" => "2", "page_size" => "10"})
+      assert {rooms, meta} = Rooms.list_rooms(scope, %{"page" => "2", "page_size" => "10"})
       assert length(rooms) == 2
       assert meta.current_page == 2
     end
 
-    test "list_rooms/1 filters by name" do
+    test "list_rooms/2 only returns rooms owned by the scope" do
+      scope = user_scope_fixture()
+      other_scope = user_scope_fixture()
+      room = room_fixture(scope, %{name: "Mine"})
+      _other = room_fixture(other_scope, %{name: "Theirs"})
+
+      assert {[%Room{id: id}], _meta} = Rooms.list_rooms(scope)
+      assert id == room.id
+    end
+
+    test "list_rooms/2 filters by name" do
       scope = user_scope_fixture()
       room = room_fixture(scope, %{name: "Lofi beats"})
       _other = room_fixture(scope, %{name: "Rock classics"})
@@ -66,19 +76,36 @@ defmodule Beamjam.RoomsTest do
         "filters" => %{"0" => %{"field" => "name", "op" => "ilike_and", "value" => "lofi"}}
       }
 
-      assert {rooms, meta} = Rooms.list_rooms(params)
+      assert {rooms, meta} = Rooms.list_rooms(scope, params)
       assert [%Room{id: id}] = rooms
       assert id == room.id
       assert meta.total_count == 1
     end
 
-    test "list_rooms/1 sorts by name" do
+    test "list_rooms/2 sorts by name" do
       scope = user_scope_fixture()
       room_fixture(scope, %{name: "Zebra"})
       room_fixture(scope, %{name: "Alpha"})
 
       assert {[%Room{name: "Alpha"}, %Room{name: "Zebra"}], _meta} =
-               Rooms.list_rooms(%{"order_by" => ["name"], "order_directions" => ["asc"]})
+               Rooms.list_rooms(scope, %{"order_by" => ["name"], "order_directions" => ["asc"]})
+    end
+
+    test "delete_room/2 deletes the room and its songs" do
+      scope = user_scope_fixture()
+      room = room_fixture(scope)
+      room_song_fixture(room)
+
+      assert {:ok, %Room{}} = Rooms.delete_room(scope, room)
+      assert_raise Ecto.NoResultsError, fn -> Rooms.get_room_by_slug!(room.slug) end
+    end
+
+    test "delete_room/2 raises when the room belongs to another user" do
+      scope = user_scope_fixture()
+      other_scope = user_scope_fixture()
+      room = room_fixture(scope)
+
+      assert_raise MatchError, fn -> Rooms.delete_room(other_scope, room) end
     end
 
     test "get_room_by_slug!/1 and get_user_room!/2" do
@@ -92,6 +119,15 @@ defmodule Beamjam.RoomsTest do
       assert_raise Ecto.NoResultsError, fn ->
         Rooms.get_user_room!(other_scope, room.slug)
       end
+    end
+
+    test "set_dj_mode/2 stores the DJ mode flag" do
+      room = room_fixture(user_scope_fixture())
+      refute room.dj_mode
+
+      assert {:ok, room} = Rooms.set_dj_mode(room, true)
+      assert room.dj_mode
+      assert Rooms.get_room_by_slug!(room.slug).dj_mode
     end
   end
 
@@ -108,7 +144,7 @@ defmodule Beamjam.RoomsTest do
       assert Enum.map(Rooms.list_playlist(room), & &1.title) == ["First", "Second"]
     end
 
-    test "advance_queue/1 plays the next song and stops at the end" do
+    test "advance_queue/1 plays the next song and loops back to the start" do
       room = room_fixture(user_scope_fixture())
 
       first = room_song_fixture(room, %{title: "First"})
@@ -124,11 +160,27 @@ defmodule Beamjam.RoomsTest do
       assert {:error, :stale} = Rooms.advance_queue(reload(room), first.id)
       assert Rooms.current_song(reload(room)).id == second.id
 
-      assert {:error, :end_of_playlist} = Rooms.advance_queue(reload(room))
+      # The queue loops instead of stopping: the first song plays again.
+      assert {:ok, %{id: id}} = Rooms.advance_queue(reload(room))
+      assert id == first.id
       room = reload(room)
-      assert room.current_song_id == nil
-      refute room.is_playing
-      assert {:error, :empty_queue} = Rooms.advance_queue(room)
+      assert room.current_song_id == first.id
+      assert room.is_playing
+      assert Enum.all?(Rooms.list_playlist(room), &is_nil(&1.played_at))
+    end
+
+    test "advance_queue/1 restarts a one-song queue" do
+      room = room_fixture(user_scope_fixture())
+      song = room_song_fixture(room, %{title: "Only"})
+      {:ok, _room} = Rooms.set_playing(room, true)
+      {:ok, _song} = Rooms.save_song_position(room, song.id, 42)
+
+      assert {:ok, %{id: id}} = Rooms.advance_queue(reload(room))
+      assert id == song.id
+      room = reload(room)
+      assert room.current_song_id == song.id
+      assert room.is_playing
+      assert Rooms.current_song(room).playback_seconds == 0
     end
 
     test "next_song/1 starts a new cycle when the playlist is exhausted" do
@@ -139,7 +191,6 @@ defmodule Beamjam.RoomsTest do
       {:ok, _} = Rooms.save_song_position(room, first.id, 30)
 
       {:ok, _} = Rooms.advance_queue(reload(room))
-      {:error, :end_of_playlist} = Rooms.advance_queue(reload(room))
 
       assert {:ok, %{id: id}} = Rooms.next_song(reload(room))
       assert id == first.id
@@ -147,6 +198,29 @@ defmodule Beamjam.RoomsTest do
       assert Enum.all?(Rooms.list_playlist(room), &is_nil(&1.played_at))
       # A fresh cycle starts songs over.
       assert Rooms.current_song(reload(room)).playback_seconds == 0
+    end
+
+    test "start_song/2 jumps to a song and starts playing" do
+      room = room_fixture(user_scope_fixture())
+
+      _first = room_song_fixture(room, %{title: "First"})
+      second = room_song_fixture(room, %{title: "Second"})
+      {:ok, _} = Rooms.save_song_position(room, second.id, 33)
+
+      assert {:ok, %{id: id}} = Rooms.start_song(reload(room), second.id)
+      assert id == second.id
+
+      room = reload(room)
+      assert room.current_song_id == second.id
+      assert room.is_playing
+      # Switching songs starts them over.
+      assert Rooms.current_song(room).playback_seconds == 0
+
+      # Selecting the current song resumes it without restarting.
+      {:ok, _} = Rooms.save_song_position(room, second.id, 20)
+      {:ok, _} = Rooms.set_playing(room, false)
+      assert {:ok, %{id: ^id}} = Rooms.start_song(reload(room), second.id)
+      assert Rooms.current_song(reload(room)).playback_seconds == 20
     end
 
     test "shuffle plays every song once per cycle" do
@@ -161,7 +235,11 @@ defmodule Beamjam.RoomsTest do
         end)
 
       assert Enum.sort(played) == Enum.sort(Enum.map(songs, & &1.id))
-      assert {:error, :end_of_playlist} = Rooms.advance_queue(reload(room))
+
+      # Every song played once: a new cycle starts instead of stopping.
+      assert {:ok, song} = Rooms.advance_queue(reload(room))
+      assert song.id in Enum.map(songs, & &1.id)
+      assert Enum.all?(Rooms.list_playlist(room), &is_nil(&1.played_at))
     end
 
     test "discover_songs/1 appends similar songs and skips known ones" do

@@ -2,6 +2,7 @@ defmodule BeamjamWeb.RoomLiveTest do
   use BeamjamWeb.ConnCase
 
   import Phoenix.LiveViewTest
+  import Beamjam.AccountsFixtures, only: [user_scope_fixture: 0]
   import Beamjam.RoomsFixtures
 
   alias Beamjam.Rooms
@@ -54,6 +55,34 @@ defmodule BeamjamWeb.RoomLiveTest do
       assert elem(:binary.match(html, "Aardvark"), 0) <
                elem(:binary.match(html, room.name), 0)
     end
+
+    test "redirects to log in when not authenticated" do
+      assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(build_conn(), ~p"/rooms")
+    end
+
+    test "only lists rooms owned by the logged in user", %{conn: conn, room: room} do
+      other_scope = user_scope_fixture()
+      other_room = room_fixture(other_scope, %{name: "Someone else's room"})
+
+      {:ok, _index_live, html} = live(conn, ~p"/rooms")
+
+      assert html =~ room.name
+      refute html =~ other_room.name
+    end
+
+    test "deletes a room", %{conn: conn, room: room} do
+      {:ok, index_live, _html} = live(conn, ~p"/rooms")
+
+      assert has_element?(index_live, "#delete-room-#{room.id}")
+
+      index_live
+      |> element("#delete-room-#{room.id}")
+      |> render_click()
+
+      assert render(index_live) =~ "Room deleted."
+      refute has_element?(index_live, "#delete-room-#{room.id}")
+      assert_raise Ecto.NoResultsError, fn -> Rooms.get_room_by_slug!(room.slug) end
+    end
   end
 
   describe "Show" do
@@ -77,6 +106,77 @@ defmodule BeamjamWeb.RoomLiveTest do
       {:ok, show_live, _html} = live(build_conn(), ~p"/rooms/#{room.slug}")
 
       refute has_element?(show_live, "a[href='/rooms/#{room.slug}/edit']")
+    end
+
+    test "only the host sees the host settings", %{conn: conn, room: room} do
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+      assert has_element?(show_live, "#host-settings")
+      assert has_element?(show_live, "#dj-mode-button[aria-pressed='false']")
+
+      {:ok, guest_live, _html} = live(build_conn(), ~p"/rooms/#{room.slug}")
+      refute has_element?(guest_live, "#host-settings")
+      refute has_element?(guest_live, "#dj-mode-button")
+    end
+
+    test "the host toggles DJ mode", %{conn: conn, room: room} do
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      show_live |> element("#dj-mode-button") |> render_click()
+
+      assert has_element?(show_live, "#dj-mode-button[aria-pressed='true']")
+      assert has_element?(show_live, "#dj-mode-badge")
+      assert Rooms.get_room_by_slug!(room.slug).dj_mode
+    end
+
+    test "DJ mode blocks guests from changing the queue", %{room: room} do
+      song = room_song_fixture(room)
+      {:ok, _room} = Rooms.set_dj_mode(room, true)
+
+      {:ok, show_live, _html} = live(build_conn(), ~p"/rooms/#{room.slug}")
+
+      refute has_element?(show_live, "#dj-mode-badge")
+      assert has_element?(show_live, "#search-panel-locked")
+      refute has_element?(show_live, "#search-panel")
+
+      show_live
+      |> render_hook("add_song", %{"youtube_id" => "new-vid", "title" => "New song"})
+
+      show_live |> render_hook("remove_song", %{"song_id" => song.id})
+      show_live |> render_hook("next", %{})
+
+      assert render(show_live) =~ "DJ mode is on"
+      assert Enum.map(Rooms.list_playlist(room), & &1.id) == [song.id]
+      assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).id == song.id
+    end
+
+    test "DJ mode blocks guests from pausing or resuming", %{room: room} do
+      _song = room_song_fixture(room)
+      {:ok, _room} = Rooms.set_dj_mode(room, true)
+      {:ok, _room} = Rooms.set_playing(room, true)
+
+      {:ok, show_live, _html} = live(build_conn(), ~p"/rooms/#{room.slug}")
+
+      show_live |> render_hook("toggle_playback", %{})
+      assert Rooms.get_room_by_slug!(room.slug).is_playing
+
+      show_live |> render_hook("playback", %{"playing" => false})
+      assert Rooms.get_room_by_slug!(room.slug).is_playing
+      assert_push_event(show_live, "player:apply", %{playing: true})
+    end
+
+    test "clicking a queued song plays it", %{conn: conn, room: room} do
+      first = room_song_fixture(room, %{title: "First song"})
+      second = room_song_fixture(room, %{title: "Second song"})
+
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).id == first.id
+
+      show_live |> element("#play-song-#{second.id}") |> render_click()
+
+      assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).id == second.id
+      assert Rooms.get_room_by_slug!(room.slug).is_playing
+      assert_push_event(show_live, "player:load", %{song_id: second.id})
     end
 
     test "shares the room link in a modal", %{conn: conn, room: room} do
@@ -187,6 +287,16 @@ defmodule BeamjamWeb.RoomLiveTest do
       assert html =~ ~s(data-position="42")
     end
 
+    test "tracks listeners and elects the first one as leader", %{conn: conn, room: room} do
+      room_song_fixture(room)
+
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      show_live |> render_hook("listener_sync", %{})
+      assert_push_event(show_live, "listeners", %{count: 1, leader: true})
+      assert has_element?(show_live, "#listener-count", "1 listener")
+    end
+
     test "removes a song from the queue", %{conn: conn, room: room} do
       song = room_song_fixture(room, %{title: "First song"})
       _second = room_song_fixture(room, %{title: "Second song"})
@@ -234,6 +344,11 @@ defmodule BeamjamWeb.RoomLiveTest do
       # A duplicate end event from another viewer must not skip the next song.
       show_live |> render_hook("song_ended", %{"song_id" => first.id})
       assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).id == second.id
+
+      # The queue loops: ending the last song goes back to the first one.
+      show_live |> render_hook("song_ended", %{"song_id" => second.id})
+      assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).id == first.id
+      assert has_element?(show_live, "#now-playing-title", "First song")
     end
 
     test "syncs playback state across viewers", %{conn: conn, room: room} do
@@ -246,6 +361,17 @@ defmodule BeamjamWeb.RoomLiveTest do
 
       assert_push_event(show_live_2, "player:apply", %{playing: true})
       assert Rooms.get_room_by_slug!(room.slug).is_playing
+
+      # The play/pause button flips the room and reaches every viewer.
+      show_live_1 |> element("#play-pause-button") |> render_click()
+      assert_push_event(show_live_2, "player:apply", %{playing: false})
+      refute Rooms.get_room_by_slug!(room.slug).is_playing
+      assert has_element?(show_live_1, "#play-pause-button[aria-label='Play']")
+
+      show_live_1 |> element("#play-pause-button") |> render_click()
+      assert_push_event(show_live_2, "player:apply", %{playing: true})
+      assert Rooms.get_room_by_slug!(room.slug).is_playing
+      assert has_element?(show_live_1, "#play-pause-button[aria-label='Pause']")
     end
   end
 

@@ -57,6 +57,7 @@ defmodule BeamjamWeb.Router do
 
       # Room creation/editing requires a logged-in user. Room update/ownership
       # is enforced in the LiveView and context.
+      live "/rooms", RoomLive.Index, :index
       live "/rooms/new", RoomLive.Form, :new
       live "/rooms/:slug/edit", RoomLive.Form, :edit
     end
@@ -73,9 +74,9 @@ defmodule BeamjamWeb.Router do
       live "/users/log-in", UserLive.Login, :new
       live "/users/log-in/:token", UserLive.Confirmation, :new
 
-      # Watching/browsing rooms is public: visitors are welcome, and the
-      # current scope is available when they happen to be logged in.
-      live "/rooms", RoomLive.Index, :index
+      # Watching a room is public: visitors are welcome, and the current scope
+      # is available when they happen to be logged in. The rooms list itself
+      # is protected (see the :require_authenticated_user live_session above).
       live "/rooms/:slug", RoomLive.Show, :show
     end
 

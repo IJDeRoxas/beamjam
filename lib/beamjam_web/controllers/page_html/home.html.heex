@@ -31,7 +31,7 @@
 
         <div class="mt-8 flex flex-wrap items-center gap-3">
           <.link
-            navigate={~p"/rooms"}
+            navigate={if signed_in, do: ~p"/rooms", else: ~p"/users/log-in"}
             class="group inline-flex items-center gap-2 rounded-full bg-cream px-5 py-3 text-sm font-bold text-ink transition duration-300 hover:-translate-y-0.5 hover:bg-white hover:shadow-lg hover:shadow-black/20"
           >
             Explore rooms
@@ -270,7 +270,7 @@
           {if signed_in, do: "Create a room", else: "Create your account"}
         </.link>
         <.link
-          navigate={~p"/rooms"}
+          navigate={if signed_in, do: ~p"/rooms", else: ~p"/users/log-in"}
           class="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-5 py-3 text-sm font-bold text-cream transition duration-300 hover:-translate-y-0.5 hover:border-white/40 hover:bg-white/10"
         >
           Browse rooms <.icon name="hero-arrow-right" class="size-4" />

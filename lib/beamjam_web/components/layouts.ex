@@ -46,14 +46,16 @@ defmodule BeamjamWeb.Layouts do
             <span class="text-lg font-black tracking-tight">beamjam</span>
           </.link>
 
-          <nav class="ml-4 hidden items-center gap-1 sm:flex">
-            <.link
-              navigate={~p"/rooms"}
-              class="rounded-full px-3 py-1.5 text-sm font-medium text-base-content/70 transition hover:bg-base-200 hover:text-base-content"
-            >
-              Rooms
-            </.link>
-          </nav>
+          <%= if @current_scope && @current_scope.user do %>
+            <nav class="ml-4 hidden items-center gap-1 sm:flex">
+              <.link
+                navigate={~p"/rooms"}
+                class="rounded-full px-3 py-1.5 text-sm font-medium text-base-content/70 transition hover:bg-base-200 hover:text-base-content"
+              >
+                Rooms
+              </.link>
+            </nav>
+          <% end %>
 
           <div class="ml-auto flex items-center gap-2">
             <.theme_toggle />
@@ -136,8 +138,8 @@ defmodule BeamjamWeb.Layouts do
 
           <nav class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-base-content/60">
             <.link navigate={~p"/"} class="transition hover:text-base-content">Home</.link>
-            <.link navigate={~p"/rooms"} class="transition hover:text-base-content">Rooms</.link>
             <%= if @current_scope && @current_scope.user do %>
+              <.link navigate={~p"/rooms"} class="transition hover:text-base-content">Rooms</.link>
               <.link navigate={~p"/rooms/new"} class="transition hover:text-base-content">
                 New room
               </.link>

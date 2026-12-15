@@ -12,6 +12,7 @@ defmodule Beamjam.Application do
       Beamjam.Repo,
       {DNSCluster, query: Application.get_env(:beamjam, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Beamjam.PubSub},
+      BeamjamWeb.Presence,
       # Start a worker by calling: Beamjam.Worker.start_link(arg)
       # {Beamjam.Worker, arg},
       # Start to serve requests, typically the last entry

@@ -9,13 +9,9 @@ defmodule BeamjamWeb.RoomLive.Index do
     <Layouts.app flash={@flash} current_scope={@current_scope}>
       <.header>
         Rooms
-        <:subtitle>Browse rooms or create your own.</:subtitle>
+        <:subtitle>Your rooms. Create one and share its link to listen together.</:subtitle>
         <:actions>
-          <.button
-            :if={@current_scope && @current_scope.user}
-            variant="primary"
-            navigate={~p"/rooms/new"}
-          >
+          <.button variant="primary" navigate={~p"/rooms/new"}>
             <.icon name="hero-plus" /> New room
           </.button>
         </:actions>
@@ -55,14 +51,19 @@ defmodule BeamjamWeb.RoomLive.Index do
           {Calendar.strftime(room.inserted_at, "%b %d, %Y")}
         </:col>
         <:action :let={room}>
-          <div class="flex gap-4">
+          <div class="flex items-center gap-4">
             <.link navigate={~p"/rooms/#{room.slug}"}>Open</.link>
-            <.link
-              :if={@current_scope && @current_scope.user && @current_scope.user.id == room.user_id}
-              navigate={~p"/rooms/#{room.slug}/edit"}
+            <.link navigate={~p"/rooms/#{room.slug}/edit"}>Edit</.link>
+            <button
+              type="button"
+              id={"delete-room-#{room.id}"}
+              phx-click="delete_room"
+              phx-value-slug={room.slug}
+              data-confirm="Delete this room and its queue?"
+              class="text-error transition hover:underline"
             >
-              Edit
-            </.link>
+              Delete
+            </button>
           </div>
         </:action>
       </Flop.Phoenix.table>
@@ -108,13 +109,33 @@ defmodule BeamjamWeb.RoomLive.Index do
 
   @impl true
   def handle_params(params, _uri, socket) do
-    {rooms, meta} = Rooms.list_rooms(params)
-    {:noreply, assign(socket, rooms: rooms, meta: meta)}
+    {rooms, meta} = Rooms.list_rooms(socket.assigns.current_scope, params)
+    {:noreply, assign(socket, rooms: rooms, meta: meta, flop_params: params)}
   end
 
   @impl true
   def handle_event("update-filter", params, socket) do
     params = Map.delete(params, "_target")
     {:noreply, push_patch(socket, to: ~p"/rooms?#{params}")}
+  end
+
+  def handle_event("delete_room", %{"slug" => slug}, socket) do
+    scope = socket.assigns.current_scope
+    room = Rooms.get_room_by_slug(slug)
+
+    socket =
+      case room do
+        %Rooms.Room{user_id: user_id} when user_id == scope.user.id ->
+          case Rooms.delete_room(scope, room) do
+            {:ok, _room} -> put_flash(socket, :info, "Room deleted.")
+            {:error, _changeset} -> put_flash(socket, :error, "Could not delete the room.")
+          end
+
+        _room ->
+          put_flash(socket, :error, "You can only delete rooms that you created.")
+      end
+
+    {rooms, meta} = Rooms.list_rooms(scope, socket.assigns.flop_params)
+    {:noreply, assign(socket, rooms: rooms, meta: meta)}
   end
 end

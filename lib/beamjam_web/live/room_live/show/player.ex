@@ -1,0 +1,395 @@
+defmodule BeamjamWeb.RoomLive.Show.Player do
+  @moduledoc """
+  The "Now playing" panel: YouTube player, playback controls and host settings.
+  """
+  use BeamjamWeb, :html
+
+  attr :room, Beamjam.Rooms.Room, required: true
+  attr :current_song, :any, default: nil
+  attr :playlist_empty, :boolean, required: true
+  attr :is_host, :boolean, required: true
+  attr :can_queue, :boolean, required: true
+  attr :presence_token, :string, required: true
+
+  def player(assigns) do
+    ~H"""
+    <section
+      id="player-panel"
+      class="flex h-[540px] max-h-[70dvh] flex-col overflow-hidden rounded-xl bg-slate-100 p-4 dark:bg-slate-800"
+    >
+      <h2 class="mb-3 shrink-0 text-lg font-semibold">Now playing</h2>
+
+      <div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <p id="now-playing-title" class="mb-2 shrink-0 truncate text-sm text-zinc-400">
+          {cond do
+            @current_song -> @current_song.title
+            @playlist_empty -> "Nothing queued yet"
+            true -> "Playlist finished - press play or next to start over"
+          end}
+        </p>
+
+        <div
+          id="youtube-player"
+          class="my-auto aspect-video w-full"
+          phx-hook=".YouTubePlayer"
+          phx-update="ignore"
+          data-video-id={@current_song && @current_song.youtube_id}
+          data-song-id={@current_song && @current_song.id}
+          data-position={if @current_song, do: @current_song.playback_seconds, else: 0}
+          data-playing={to_string(@room.is_playing)}
+          data-position-url={~p"/rooms/#{@room.slug}/position"}
+          data-presence-token={@presence_token}
+        >
+        </div>
+
+        <script :type={Phoenix.LiveView.ColocatedHook} name=".YouTubePlayer">
+          export default {
+            mounted() {
+              this.remote = false
+              this.ready = false
+              this.waitingForGesture = false
+              this.songId = this.el.dataset.songId || null
+              this.pendingPlaying = this.el.dataset.playing === "true"
+              this.lastSaved = null
+              this.isLeader = false
+              this.listenerCount = 0
+
+              // The server pushes the current song whenever the queue changes.
+              this.handleEvent("player:load", ({song_id, video_id, position, playing}) => {
+                this.pendingPlaying = playing
+
+                if (song_id === this.songId && this.player) {
+                  // Same song, e.g. looping a one-song queue: restart if it ended.
+                  if (this.ready && this.player.getPlayerState() === window.YT.PlayerState.ENDED) {
+                    this.player.seekTo(position || 0, true)
+                  }
+                  this.applyPlayback(playing)
+                  return
+                }
+
+                this.savePosition()
+                this.lastSaved = null
+                this.songId = song_id
+
+                if (this.player) {
+                  if (!this.ready) {
+                    // The player is still booting: load the latest song once it is ready.
+                    this.pendingLoad = {videoId: video_id, position: position || 0, playing}
+                  } else if (playing) {
+                    this.player.loadVideoById({videoId: video_id, startSeconds: position || 0})
+                    this.applyPlayback(playing)
+                  } else {
+                    this.player.cueVideoById({videoId: video_id, startSeconds: position || 0})
+                    this.applyPlayback(playing)
+                  }
+                } else {
+                  this.createPlayer(video_id, position || 0)
+                }
+              })
+
+              this.handleEvent("player:clear", () => {
+                this.savePosition()
+                this.lastSaved = null
+                this.songId = null
+                if (this.player && this.player.stopVideo) this.player.stopVideo()
+              })
+
+              this.handleEvent("player:apply", ({playing}) => {
+                this.pendingPlaying = playing
+                if (this.ready) this.applyPlayback(playing)
+              })
+
+              // The server tells us how many listeners are in the room and
+              // whether we are the leader (the first one to join).
+              this.handleEvent("listeners", ({count, leader}) => {
+                this.listenerCount = count
+                this.isLeader = leader
+              })
+
+              this.pushEvent("listener_sync", {})
+
+              // Only the leader persists the timestamp regularly, so several
+              // viewers never overwrite each other's position. Leadership
+              // moves to the next listener when the leader leaves.
+              this.saveTimer = setInterval(() => {
+                if (this.isLeader) this.savePosition()
+              }, 5000)
+              this.saveOnHide = () => {
+                if (document.visibilityState === "hidden") this.savePosition({beacon: true})
+              }
+              this.saveOnPageHide = () => this.savePosition({beacon: true})
+              document.addEventListener("visibilitychange", this.saveOnHide)
+              window.addEventListener("pagehide", this.saveOnPageHide)
+
+              // Space toggles play/pause, except while typing or on controls.
+              this.onKeydown = (event) => {
+                if (event.code !== "Space" || event.repeat) return
+
+                const target = event.target
+                const tag = (target.tagName || "").toLowerCase()
+                const onControl = ["input", "textarea", "select", "button", "a"].includes(tag)
+
+                if (target.isContentEditable || onControl) return
+
+                event.preventDefault()
+
+                // Autoplay may have been blocked: the first space press
+                // starts the video instead of toggling it.
+                if (this.waitingForGesture) {
+                  this.waitingForGesture = false
+                  this.applyState(true)
+                } else {
+                  this.pushEvent("toggle_playback", {})
+                }
+              }
+              window.addEventListener("keydown", this.onKeydown)
+
+              // Browsers can block autoplay until the user interacts: retry
+              // on the first click so a loaded song starts playing.
+              this.onGesture = (event) => {
+                if (!this.waitingForGesture) return
+                if (event.target.closest && event.target.closest("[phx-click]")) return
+                this.waitingForGesture = false
+                this.applyState(true)
+              }
+              document.addEventListener("click", this.onGesture)
+
+              if (this.songId) {
+                this.createPlayer(
+                  this.el.dataset.videoId,
+                  parseInt(this.el.dataset.position || "0", 10)
+                )
+              }
+            },
+
+            createPlayer(videoId, startAt) {
+              const iframe = document.createElement("iframe")
+              iframe.id = "youtube-iframe"
+              iframe.className = "h-full w-full rounded-lg"
+              iframe.title = "YouTube player"
+              iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              iframe.allowFullscreen = true
+              // Use the real page origin (LAN IP, localhost, production host),
+              // otherwise YouTube rejects the player when the configured
+              // endpoint URL differs from the address in the browser.
+              iframe.src = `https://www.youtube.com/embed/${videoId}?enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`
+              this.el.appendChild(iframe)
+
+              this.ensureApi().then(() => {
+                this.player = new window.YT.Player(iframe, {
+                  events: {
+                    onReady: () => {
+                      this.ready = true
+
+                      if (this.pendingLoad) {
+                        const {videoId, position, playing} = this.pendingLoad
+                        this.pendingLoad = null
+                        if (playing) this.player.loadVideoById({videoId, startSeconds: position})
+                        else this.player.cueVideoById({videoId, startSeconds: position})
+                        this.applyPlayback(playing)
+                      } else {
+                        if (startAt > 0) this.player.seekTo(startAt, true)
+                        if (this.pendingPlaying) this.requestPlay()
+                      }
+                    },
+                    onStateChange: (event) => this.onStateChange(event)
+                  }
+                })
+              })
+            },
+
+            onStateChange(event) {
+              const state = event.data
+
+              if (!this.remote) {
+                if (state === window.YT.PlayerState.PLAYING) {
+                  this.pushEvent("playback", {playing: true})
+                } else if (state === window.YT.PlayerState.PAUSED) {
+                  this.pushEvent("playback", {playing: false})
+                } else if (state === window.YT.PlayerState.ENDED) {
+                  this.savePosition()
+                  this.pushEvent("song_ended", {song_id: this.songId})
+                }
+              }
+
+              this.savePosition()
+            },
+
+            savePosition({beacon = false} = {}) {
+              if (!this.songId || !this.player || !this.player.getCurrentTime) return
+              const seconds = Math.max(0, Math.floor(this.player.getCurrentTime()))
+              if (seconds === this.lastSaved) return
+              this.lastSaved = seconds
+              const payload = {song_id: this.songId, seconds}
+
+              // During unload the socket may be gone, so fall back to a
+              // beacon request that survives the page going away.
+              if (beacon && navigator.sendBeacon) {
+                const body = new URLSearchParams({
+                  ...payload,
+                  token: this.el.dataset.presenceToken,
+                  _csrf_token: this.csrfToken()
+                })
+                navigator.sendBeacon(this.el.dataset.positionUrl, body)
+              } else {
+                this.pushEvent("playback_position", payload)
+              }
+            },
+
+            csrfToken() {
+              return document.querySelector("meta[name='csrf-token']").getAttribute("content")
+            },
+
+            applyState(playing) {
+              this.pendingPlaying = playing
+              if (!this.player || !this.ready) return
+              this.remote = true
+              if (playing) this.player.playVideo()
+              else this.player.pauseVideo()
+              setTimeout(() => { this.remote = false }, 800)
+            },
+
+            // Plays the video; if the browser blocked autoplay, arms a
+            // retry on the next user gesture.
+            requestPlay() {
+              this.applyState(true)
+              clearTimeout(this.autoplayCheck)
+              this.autoplayCheck = setTimeout(() => {
+                if (!this.player || !this.ready) return
+                const state = this.player.getPlayerState()
+                this.waitingForGesture =
+                  state !== window.YT.PlayerState.PLAYING &&
+                  state !== window.YT.PlayerState.BUFFERING
+              }, 2000)
+            },
+
+            applyPlayback(playing) {
+              if (playing) this.requestPlay()
+              else this.applyState(false)
+            },
+
+            ensureApi() {
+              if (window.YT && window.YT.Player) return Promise.resolve()
+              if (!window.__youtubeIframeApi) {
+                window.__youtubeIframeApi = new Promise((resolve) => {
+                  const previous = window.onYouTubeIframeAPIReady
+                  window.onYouTubeIframeAPIReady = () => {
+                    if (previous) previous()
+                    resolve()
+                  }
+                  const script = document.createElement("script")
+                  script.src = "https://www.youtube.com/iframe_api"
+                  document.head.appendChild(script)
+                })
+              }
+              return window.__youtubeIframeApi
+            },
+
+            destroyed() {
+              // Leaving the room: beacon so the server can decide whether
+              // this was the last listener before storing the position.
+              this.savePosition({beacon: true})
+              clearInterval(this.saveTimer)
+              clearTimeout(this.autoplayCheck)
+              window.removeEventListener("keydown", this.onKeydown)
+              document.removeEventListener("click", this.onGesture)
+              document.removeEventListener("visibilitychange", this.saveOnHide)
+              window.removeEventListener("pagehide", this.saveOnPageHide)
+              if (this.player && this.player.destroy) {
+                try { this.player.destroy() } catch (_error) {}
+              }
+            }
+          }
+        </script>
+
+        <div id="player-controls" class="mt-3 flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            id="shuffle-button"
+            type="button"
+            phx-click="toggle_shuffle"
+            disabled={@playlist_empty || not @can_queue}
+            aria-pressed={to_string(@room.shuffle)}
+            title="Shuffle the next song"
+            class={control_class(@room.shuffle)}
+          >
+            <.icon name="hero-arrows-right-left" class="size-4" /> Shuffle
+          </button>
+
+          <button
+            id="play-pause-button"
+            type="button"
+            phx-click="toggle_playback"
+            disabled={@playlist_empty || not @can_queue}
+            aria-label={if @room.is_playing, do: "Pause", else: "Play"}
+            class={control_class(:primary)}
+          >
+            <.icon
+              name={if @room.is_playing, do: "hero-pause", else: "hero-play"}
+              class="size-4"
+            />
+          </button>
+
+          <button
+            id="next-button"
+            type="button"
+            phx-click="next"
+            disabled={@playlist_empty || not @can_queue}
+            aria-label="Next"
+            title="Play the next song"
+            class={control_class(false)}
+          >
+            <.icon name="hero-forward" class="size-4" />
+          </button>
+
+          <button
+            id="discover-button"
+            type="button"
+            phx-click="toggle_discover"
+            disabled={@playlist_empty || not @can_queue}
+            aria-pressed={to_string(@room.discover)}
+            title="Discover similar songs and add them to the room"
+            class={control_class(@room.discover)}
+          >
+            <.icon name="hero-sparkles" class="size-4" /> Discover
+          </button>
+        </div>
+
+        <div
+          :if={@is_host}
+          id="host-settings"
+          class="mt-3 flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-dashed border-zinc-300 p-2 dark:border-zinc-700"
+        >
+          <span class="text-xs font-semibold uppercase tracking-wide text-zinc-500">
+            Host settings
+          </span>
+          <button
+            id="dj-mode-button"
+            type="button"
+            phx-click="toggle_dj_mode"
+            aria-pressed={to_string(@room.dj_mode)}
+            title="Only the host can change the queue and add songs"
+            class={control_class(@room.dj_mode)}
+          >
+            <.icon name="hero-musical-note" class="size-4" /> DJ mode
+          </button>
+        </div>
+      </div>
+    </section>
+    """
+  end
+
+  defp control_class(:primary) do
+    "inline-flex items-center justify-center gap-1.5 rounded-lg border border-brand bg-brand px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-brand/90 disabled:cursor-not-allowed disabled:opacity-40"
+  end
+
+  defp control_class(active?) do
+    [
+      "inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40",
+      if(active?,
+        do: "border-brand bg-brand text-white hover:bg-brand/90",
+        else:
+          "border-zinc-300 text-zinc-600 hover:border-zinc-400 hover:bg-zinc-200 dark:border-zinc-600 dark:text-zinc-300 dark:hover:border-zinc-400 dark:hover:bg-zinc-700"
+      )
+    ]
+  end
+end

@@ -13,13 +13,14 @@ defmodule Beamjam.Rooms do
   ## Rooms
 
   @doc """
-  Returns a Flop-paginated list of rooms.
+  Returns a Flop-paginated list of rooms owned by the user in the given scope.
 
   Accepts Flop parameters (page, page_size, order_by, filters, ...) as a map
   with string keys, e.g. straight from URL query params.
   """
-  def list_rooms(params \\ %{}) do
+  def list_rooms(%Scope{} = scope, params \\ %{}) do
     Room
+    |> where([r], r.user_id == ^scope.user.id)
     |> Flop.validate_and_run!(params, for: Room, repo: Repo, replace_invalid_params: true)
   end
 
@@ -79,11 +80,15 @@ defmodule Beamjam.Rooms do
   end
 
   @doc """
-  Deletes a room.
+  Deletes a room and notifies anyone listening in it.
   """
   def delete_room(%Scope{} = scope, %Room{} = room) do
     true = room.user_id == scope.user.id
-    Repo.delete(room)
+
+    with {:ok, room} <- Repo.delete(room) do
+      Phoenix.PubSub.broadcast(Beamjam.PubSub, room_topic(room), :room_deleted)
+      {:ok, room}
+    end
   end
 
   defp put_unique_slug(changeset, room_id) do
@@ -192,8 +197,10 @@ defmodule Beamjam.Rooms do
   returned instead of skipping twice.
 
   In shuffle mode the next song is a random one that has not played yet in
-  this cycle. When the playlist is exhausted the current song is cleared and
-  the room paused, returning `{:error, :end_of_playlist}`.
+  this cycle. When the playlist is exhausted a new cycle starts from the top
+  (or a random song in shuffle) so the queue keeps looping. Only when the
+  playlist is empty is the current song cleared and the room paused, returning
+  `{:error, :end_of_playlist}`.
   """
   def advance_queue(%Room{} = room, expected_song_id \\ nil) do
     room = reload_room(room)
@@ -208,8 +215,14 @@ defmodule Beamjam.Rooms do
 
       true ->
         case pick_next(room, current) do
-          nil -> stop_playlist(room, current)
-          next -> play_song(room, current, next)
+          nil ->
+            case start_cycle(room) do
+              {:ok, song} -> {:ok, song}
+              {:error, :empty_queue} -> stop_playlist(room, current)
+            end
+
+          next ->
+            play_song(room, current, next)
         end
     end
   end
@@ -239,30 +252,65 @@ defmodule Beamjam.Rooms do
   end
 
   @doc """
+  Starts playing a specific song from the room's playlist.
+
+  The song becomes the current one and the room starts playing. A song that
+  is not current starts from the beginning; selecting the current song resumes
+  it where it left off.
+  """
+  def start_song(%Room{} = room, song_id) do
+    room = reload_room(room)
+
+    with {id, ""} <- Integer.parse(to_string(song_id)),
+         %RoomSong{} = song <- Repo.get_by(RoomSong, id: id, room_id: room.id) do
+      if room.current_song_id == song.id do
+        with {:ok, _room} <- set_playing(room, true), do: {:ok, song}
+      else
+        Repo.transaction(fn ->
+          {:ok, _song} =
+            song
+            |> Ecto.Changeset.change(played_at: nil, playback_seconds: 0)
+            |> Repo.update()
+
+          {:ok, _room} = update_room(room, current_song_id: song.id, is_playing: true)
+          song
+        end)
+      end
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  @doc """
   Pauses or resumes the room, starting a new cycle when nothing is queued.
+
+  Returns `{:ok, room, song}` with the updated room and the current song.
   """
   def toggle_playback(%Room{} = room) do
     room = reload_room(room)
 
-    if room.is_playing do
-      {:ok, room} = set_playing(room, false)
-      {:ok, current_song(room)}
-    else
-      resume(room)
+    result =
+      if room.is_playing do
+        set_playing(room, false)
+      else
+        resume(room)
+      end
+
+    with {:ok, _room} <- result do
+      room = reload_room(room)
+      {:ok, room, current_song(room)}
     end
   end
 
   defp resume(%Room{} = room) do
     case current_song(room) do
       nil ->
-        with {:ok, song} <- start_cycle(room) do
-          {:ok, _room} = set_playing(room, true)
-          {:ok, song}
+        with {:ok, _song} <- start_cycle(room) do
+          set_playing(room, true)
         end
 
-      song ->
-        {:ok, _room} = set_playing(room, true)
-        {:ok, song}
+      _song ->
+        set_playing(room, true)
     end
   end
 
@@ -344,7 +392,9 @@ defmodule Beamjam.Rooms do
   @doc """
   Removes a song from the room's playlist.
 
-  When the current song is removed, playback moves on to the next one.
+  When the current song is removed, playback moves on to the next one (or to a
+  new cycle when it was the last one). Removing the last song clears the
+  current song and pauses the room.
   """
   def remove_song(%Room{} = room, song_id) do
     Repo.transaction(fn ->
@@ -352,16 +402,42 @@ defmodule Beamjam.Rooms do
 
       with {id, ""} <- Integer.parse(to_string(song_id)),
            %RoomSong{} = song <- Repo.get_by(RoomSong, id: id, room_id: room.id) do
-        if room.current_song_id == song.id do
-          _ = advance_queue(room)
-        end
+        current? = room.current_song_id == song.id
 
         {:ok, _song} = Repo.delete(song)
+
+        # Move on after the delete so the queue never points at a removed song.
+        if current?, do: move_on(room, song)
+
         song
       else
         _ -> Repo.rollback(:not_found)
       end
     end)
+  end
+
+  # Plays the song after a removed current one, looping when it was the last.
+  defp move_on(%Room{} = room, %RoomSong{} = removed) do
+    case pick_next(room, removed) do
+      %RoomSong{} = next ->
+        {:ok, _} =
+          next
+          |> Ecto.Changeset.change(played_at: nil, playback_seconds: 0)
+          |> Repo.update()
+
+        {:ok, _room} = update_room(room, current_song_id: next.id)
+        next
+
+      nil ->
+        case start_cycle(room) do
+          {:ok, song} ->
+            song
+
+          {:error, :empty_queue} ->
+            {:ok, _room} = update_room(room, current_song_id: nil, is_playing: false)
+            nil
+        end
+    end
   end
 
   @doc """
@@ -533,6 +609,16 @@ defmodule Beamjam.Rooms do
   def set_discover(%Room{} = room, value) when is_boolean(value) do
     room
     |> Room.playback_changeset(%{discover: value})
+    |> Repo.update()
+  end
+
+  @doc """
+  Stores whether the room is in DJ mode, where only the host can change the
+  queue or add songs.
+  """
+  def set_dj_mode(%Room{} = room, value) when is_boolean(value) do
+    room
+    |> Room.playback_changeset(%{dj_mode: value})
     |> Repo.update()
   end
 

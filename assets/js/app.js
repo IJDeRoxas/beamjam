@@ -34,6 +34,7 @@ const SortableQueue = {
       animation: 150,
       handle: ".drag-handle",
       filter: "#queue-empty",
+      disabled: this.el.dataset.sortable !== "true",
       onEnd: () => {
         const songIds = [...this.el.querySelectorAll("[data-song-id]")].map(el => el.dataset.songId)
         this.pushEvent("reorder_queue", {song_ids: songIds})
@@ -54,6 +55,10 @@ const SortableQueue = {
       top: this.el.scrollTop + (row.top - list.top) - this.el.clientHeight / 2 + row.height / 2,
       behavior: "smooth",
     })
+  },
+  // DJ mode can flip while the hook stays mounted.
+  updated() {
+    if (this.sortable) this.sortable.option("disabled", this.el.dataset.sortable !== "true")
   },
   destroyed() {
     if (this.sortable) this.sortable.destroy()

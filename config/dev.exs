@@ -53,6 +53,10 @@ config :beamjam, BeamjamWeb.Endpoint,
 # Enable dev routes for dashboard and mailbox
 config :beamjam, dev_routes: true
 
+# Extra base URLs listed in emails next to the default one. Handy in local
+# development to open magic links from another device on the same network.
+config :beamjam, :email_alternate_base_urls, ["http://beamjam.192-168-1-8.sslip.io:4001"]
+
 # Do not include metadata nor timestamps in development logs
 config :logger, :default_formatter, format: "[$level] $message\n"
 

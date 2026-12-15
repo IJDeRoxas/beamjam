@@ -18,6 +18,24 @@ defmodule Beamjam.Accounts.UserNotifier do
     end
   end
 
+  # In local development the app is reachable both on localhost and on the
+  # machine's LAN address, so emails list every URL the link can be opened
+  # from (e.g. a phone on the same network).
+  defp urls_for(url) do
+    uri = URI.parse(url)
+    base_urls = Application.get_env(:beamjam, :email_alternate_base_urls, [])
+
+    alternates =
+      Enum.map(base_urls, fn base ->
+        base = URI.parse(base)
+        URI.to_string(%{uri | scheme: base.scheme, host: base.host, port: base.port})
+      end)
+
+    [url | alternates]
+  end
+
+  defp url_list(url), do: url |> urls_for() |> Enum.join("\n")
+
   @doc """
   Deliver instructions to update a user email.
   """
@@ -30,7 +48,7 @@ defmodule Beamjam.Accounts.UserNotifier do
 
     You can change your email by visiting the URL below:
 
-    #{url}
+    #{url_list(url)}
 
     If you didn't request this change, please ignore this.
 
@@ -55,9 +73,9 @@ defmodule Beamjam.Accounts.UserNotifier do
 
     Hi #{user.email},
 
-    You can log into your account by visiting the URL below:
+    You can log into your account by visiting one of the URLs below:
 
-    #{url}
+    #{url_list(url)}
 
     If you didn't request this email, please ignore this.
 
@@ -72,9 +90,9 @@ defmodule Beamjam.Accounts.UserNotifier do
 
     Hi #{user.email},
 
-    You can confirm your account by visiting the URL below:
+    You can confirm your account by visiting one of the URLs below:
 
-    #{url}
+    #{url_list(url)}
 
     If you didn't create an account with us, please ignore this.
 
