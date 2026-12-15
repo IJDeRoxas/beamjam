@@ -1,5 +1,100 @@
 import Config
 
+# sslip.io maps an IP address to a hostname (192.168.1.8 -> 192-168-1-8.sslip.io)
+# so phones and other LAN devices can reach this dev server. DHCP may hand out
+# a different address, so derive the hostname from the current machine at boot
+# instead of hardcoding one. Works on macOS, Linux and Windows; under WSL the
+# LAN-facing address belongs to Windows itself, not the Linux VM.
+parse_ip = fn string ->
+  with [a, b, c, d] <- String.split(string, "."),
+       {ia, ""} <- Integer.parse(a),
+       {ib, ""} <- Integer.parse(b),
+       {ic, ""} <- Integer.parse(c),
+       {id, ""} <- Integer.parse(d) do
+    {ia, ib, ic, id}
+  else
+    _ -> nil
+  end
+end
+
+private_ip? = fn
+  {10, _, _, _} -> true
+  {172, second, _, _} when second in 16..31 -> true
+  {192, 168, _, _} -> true
+  _ -> false
+end
+
+# Which source address would the OS use to reach the outside world? The UDP
+# "connect" only consults the routing table, nothing is sent.
+route_ip = fn ->
+  case :gen_udp.open(0, [:inet]) do
+    {:ok, socket} ->
+      _ = :gen_udp.connect(socket, {8, 8, 8, 8}, 53)
+
+      ip =
+        case :inet.sockname(socket) do
+          {:ok, {ip, _port}} -> ip
+          _ -> nil
+        end
+
+      :gen_udp.close(socket)
+      ip
+
+    _ ->
+      nil
+  end
+end
+
+# Fallback for machines without a default route: scan the interfaces for a
+# private IPv4 address.
+iface_ip = fn ->
+  case :inet.getifaddrs() do
+    {:ok, interfaces} ->
+      interfaces
+      |> Enum.flat_map(fn {_name, opts} -> Keyword.get_values(opts, :addr) end)
+      |> Enum.find(private_ip?)
+
+    _ ->
+      nil
+  end
+end
+
+# Under WSL, ask Windows for its LAN address through interop. Mirrored
+# networking exposes it inside the VM too, so preferring this answer is
+# correct in both NAT and mirrored modes.
+windows_ip = fn ->
+  command = "(Find-NetRoute -RemoteIPAddress 8.8.8.8)[0].IPAddress"
+
+  try do
+    case System.cmd("powershell.exe", ["-NoProfile", "-Command", command], stderr_to_stdout: true) do
+      {output, 0} -> parse_ip.(String.trim(output))
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+end
+
+wsl? =
+  case File.read("/proc/version") do
+    {:ok, version} -> String.contains?(String.downcase(version), ["microsoft", "wsl"])
+    _ -> false
+  end
+
+lan_ip =
+  cond do
+    wsl? -> windows_ip.() || route_ip.() || iface_ip.()
+    true -> route_ip.() || iface_ip.()
+  end
+
+lan_host =
+  case lan_ip do
+    {a, b, c, d} -> "beamjam.#{a}-#{b}-#{c}-#{d}.sslip.io"
+    _ -> "localhost"
+  end
+
+port = String.to_integer(System.get_env("PORT") || "4001")
+
 # Configure your database
 config :beamjam, Beamjam.Repo,
   hostname: "localhost",
@@ -18,6 +113,8 @@ config :beamjam, BeamjamWeb.Endpoint,
   # Bind to all interfaces so other devices on the local network can connect.
   # Use `ip: {127, 0, 0, 1}` to restrict access to this machine only.
   http: [ip: {0, 0, 0, 0}],
+  # Show the LAN-friendly hostname in the startup banner instead of localhost.
+  url: [host: lan_host],
   check_origin: false,
   code_reloader: true,
   debug_errors: true,
@@ -55,7 +152,7 @@ config :beamjam, dev_routes: true
 
 # Extra base URLs listed in emails next to the default one. Handy in local
 # development to open magic links from another device on the same network.
-config :beamjam, :email_alternate_base_urls, ["http://beamjam.192-168-1-8.sslip.io:4001"]
+config :beamjam, :email_alternate_base_urls, ["http://#{lan_host}:#{port}"]
 
 # Do not include metadata nor timestamps in development logs
 config :logger, :default_formatter, format: "[$level] $message\n"
