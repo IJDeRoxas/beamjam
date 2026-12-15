@@ -125,19 +125,18 @@ if config_env() == :prod do
 
   # ## Configuring the mailer
   #
-  # In production you need to configure the mailer to use a different adapter.
-  # Here is an example configuration for Mailgun:
-  #
-  #     config :beamjam, Beamjam.Mailer,
-  #       adapter: Swoosh.Adapters.Mailgun,
-  #       api_key: System.get_env("MAILGUN_API_KEY"),
-  #       domain: System.get_env("MAILGUN_DOMAIN")
-  #
-  # Most non-SMTP adapters require an API client. Swoosh supports Req, Hackney,
-  # and Finch out-of-the-box. This configuration is typically done at
-  # compile-time in your config/prod.exs:
-  #
-  #     config :swoosh, :api_client, Swoosh.ApiClient.Req
-  #
-  # See https://swoosh.hexdocs.pm/Swoosh.html#module-installation for details.
+  # Send email through Gmail SMTP using an app password (requires 2FA on the
+  # Google account). Set GMAIL_USERNAME and GMAIL_APP_PASSWORD as env vars.
+  with gmail_username when is_binary(gmail_username) <- System.get_env("GMAIL_USERNAME"),
+       gmail_app_password when is_binary(gmail_app_password) <-
+         System.get_env("GMAIL_APP_PASSWORD") do
+    config :beamjam, Beamjam.Mailer,
+      adapter: Swoosh.Adapters.SMTP,
+      relay: "smtp.gmail.com",
+      port: 587,
+      username: gmail_username,
+      password: gmail_app_password,
+      tls: :always,
+      auth: :always
+  end
 end

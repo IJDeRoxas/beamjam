@@ -67,6 +67,9 @@ defmodule Beamjam.MixProject do
        compile: false,
        depth: 1},
       {:swoosh, "~> 1.16"},
+      {:gen_smtp, "~> 1.2"},
+      # ranch 2.5 does not compile on OTP 26; gen_smtp works with ranch 1.x.
+      {:ranch, "~> 1.8", override: true},
       {:req, "~> 0.5"},
       {:flop, "~> 0.29"},
       {:flop_phoenix, "~> 0.27"},

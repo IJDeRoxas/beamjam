@@ -9,7 +9,7 @@ defmodule Beamjam.Accounts.UserNotifier do
     email =
       new()
       |> to(recipient)
-      |> from({"Beamjam", "contact@example.com"})
+      |> from({"Beamjam", "irishjohnderoxas@gmail.com"})
       |> subject(subject)
       |> text_body(body)
 
