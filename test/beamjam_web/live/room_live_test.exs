@@ -336,10 +336,87 @@ defmodule BeamjamWeb.RoomLiveTest do
       assert has_element?(show_live, "#shuffle-button[aria-pressed='true']")
       assert Rooms.get_room_by_slug!(room.slug).shuffle
 
+      assert has_element?(show_live, "#discover-info-text", "Discover is off")
+
       show_live |> element("#discover-button") |> render_click()
       assert has_element?(show_live, "#discover-button[aria-pressed='true']")
       assert Rooms.get_room_by_slug!(room.slug).discover
       assert has_element?(show_live, "#discover-badge")
+      assert has_element?(show_live, "#discover-info-text", "Discover is on")
+    end
+
+    test "keeps playing Discover songs when the queue runs out without queueing them",
+         %{conn: conn, room: room} do
+      queued = room_song_fixture(room, %{title: "Artist - First", youtube_id: "vid-1"})
+      {:ok, _room} = Rooms.set_discover(room, true)
+
+      Req.Test.stub(Beamjam.YouTube, fn conn ->
+        case conn.request_path do
+          "/youtube/v3/videos" ->
+            Req.Test.json(conn, %{
+              "items" => [%{"id" => "vid-1", "snippet" => %{"channelTitle" => "Artist"}}]
+            })
+
+          _search ->
+            Req.Test.json(conn, %{"items" => [youtube_item("vid-2", "Artist - Similar")]})
+        end
+      end)
+
+      Req.Test.stub(Beamjam.MusicBrainz, fn conn ->
+        Req.Test.json(conn, %{"artists" => []})
+      end)
+
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+      Req.Test.allow(Beamjam.YouTube, self(), show_live.pid)
+      Req.Test.allow(Beamjam.MusicBrainz, self(), show_live.pid)
+
+      show_live |> render_hook("song_ended", %{"song_id" => queued.id})
+
+      assert has_element?(show_live, "#now-playing-title", "Artist - Similar")
+      assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).discovered
+
+      # The Discover song plays, but the queue still only has the original.
+      assert Enum.map(Rooms.list_playlist(room), & &1.youtube_id) == ["vid-1"]
+      assert has_element?(show_live, "#queue", "Artist - First")
+      refute has_element?(show_live, "#queue", "Artist - Similar")
+    end
+
+    test "clicking next keeps playing Discover songs once the queue is exhausted",
+         %{conn: conn, room: room} do
+      queued = room_song_fixture(room, %{title: "Artist - First", youtube_id: "vid-1"})
+      {:ok, _room} = Rooms.set_discover(room, true)
+
+      Req.Test.stub(Beamjam.YouTube, fn conn ->
+        case conn.request_path do
+          "/youtube/v3/videos" ->
+            Req.Test.json(conn, %{
+              "items" => [%{"id" => "vid-1", "snippet" => %{"channelTitle" => "Artist"}}]
+            })
+
+          _search ->
+            Req.Test.json(conn, %{
+              "items" => [
+                youtube_item("vid-2", "Artist - Similar one"),
+                youtube_item("vid-3", "Artist - Similar two")
+              ]
+            })
+        end
+      end)
+
+      Req.Test.stub(Beamjam.MusicBrainz, fn conn ->
+        Req.Test.json(conn, %{"artists" => []})
+      end)
+
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+      Req.Test.allow(Beamjam.YouTube, self(), show_live.pid)
+      Req.Test.allow(Beamjam.MusicBrainz, self(), show_live.pid)
+
+      show_live |> render_hook("song_ended", %{"song_id" => queued.id})
+      assert has_element?(show_live, "#now-playing-title", "Artist - Similar one")
+
+      show_live |> element("#next-button") |> render_click()
+      assert has_element?(show_live, "#now-playing-title", "Artist - Similar two")
+      assert Enum.map(Rooms.list_playlist(room), & &1.youtube_id) == ["vid-1"]
     end
 
     test "advances automatically when a song ends", %{conn: conn, room: room} do
@@ -360,6 +437,25 @@ defmodule BeamjamWeb.RoomLiveTest do
       show_live |> render_hook("song_ended", %{"song_id" => second.id})
       assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).id == first.id
       assert has_element?(show_live, "#now-playing-title", "First song")
+    end
+
+    test "previous button replays the last played song", %{conn: conn, room: room} do
+      first = room_song_fixture(room, %{title: "First song"})
+      second = room_song_fixture(room, %{title: "Second song"})
+
+      {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      show_live |> render_hook("song_ended", %{"song_id" => first.id})
+      assert has_element?(show_live, "#now-playing-title", "Second song")
+
+      show_live |> element("#previous-button") |> render_click()
+      assert has_element?(show_live, "#now-playing-title", "First song")
+      assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).id == first.id
+
+      # Next walks the same list forward again.
+      show_live |> element("#next-button") |> render_click()
+      assert has_element?(show_live, "#now-playing-title", "Second song")
+      assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).id == second.id
     end
 
     test "syncs playback state across viewers", %{conn: conn, room: room} do

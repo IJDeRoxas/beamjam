@@ -413,6 +413,18 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
           </button>
 
           <button
+            id="previous-button"
+            type="button"
+            phx-click="previous"
+            disabled={@playlist_empty || not @can_queue}
+            aria-label="Previous"
+            title="Play the previous song (⌘/Ctrl + ←)"
+            class={control_class(false)}
+          >
+            <.icon name="hero-backward" class="size-4" />
+          </button>
+
+          <button
             id="play-pause-button"
             type="button"
             phx-click="toggle_playback"
@@ -432,7 +444,7 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
             phx-click="next"
             disabled={@playlist_empty || not @can_queue}
             aria-label="Next"
-            title="Play the next song"
+            title="Play the next song (⌘/Ctrl + →)"
             class={control_class(false)}
           >
             <.icon name="hero-forward" class="size-4" />
@@ -444,11 +456,30 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
             phx-click="toggle_discover"
             disabled={@playlist_empty || not @can_queue}
             aria-pressed={to_string(@room.discover)}
-            title="Discover similar songs and add them to the room"
+            title="Keep playing similar songs when the queue runs out"
             class={control_class(@room.discover)}
           >
             <.icon name="hero-sparkles" class="size-4" /> Discover
           </button>
+
+          <div class="group relative inline-flex">
+            <button
+              id="discover-info"
+              type="button"
+              aria-label="About Discover"
+              aria-describedby="discover-info-text"
+              class="inline-flex items-center justify-center rounded-full p-1 text-zinc-500 transition hover:text-zinc-300 focus:outline-none"
+            >
+              <.icon name="hero-information-circle" class="size-5" />
+            </button>
+            <p
+              id="discover-info-text"
+              role="tooltip"
+              class="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2 w-64 -translate-x-1/2 rounded-lg bg-zinc-900 p-2 text-xs leading-relaxed text-white opacity-0 shadow-lg transition group-hover:opacity-100 group-focus-within:opacity-100 dark:bg-zinc-100 dark:text-zinc-900"
+            >
+              {discover_info(@room)}
+            </p>
+          </div>
         </div>
 
         <div
@@ -473,6 +504,14 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
       </div>
     </section>
     """
+  end
+
+  defp discover_info(%{discover: true}) do
+    "Discover is on: when the queue runs out, similar songs keep playing, based on the artists and genres in your queue. They are not added to the queue."
+  end
+
+  defp discover_info(_room) do
+    "Discover is off: when the queue runs out, it loops back to the start of the queue."
   end
 
   defp control_class(:primary) do

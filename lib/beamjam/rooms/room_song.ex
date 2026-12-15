@@ -9,6 +9,9 @@ defmodule Beamjam.Rooms.RoomSong do
     field :position, :integer, default: 0
     field :playback_seconds, :integer, default: 0
     field :played_at, :utc_datetime
+    # Set for songs picked by Discover: they play but stay out of the queue.
+    field :discovered, :boolean, default: false
+    field :discover_session, :integer
 
     belongs_to :room, Beamjam.Rooms.Room
 

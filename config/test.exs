@@ -39,6 +39,9 @@ config :phoenix, :plug_init_mode, :runtime
 config :beamjam, :youtube_api_key, "test-youtube-api-key"
 config :beamjam, :youtube_req_options, plug: {Req.Test, Beamjam.YouTube}
 
+# MusicBrainz genre lookups are stubbed through Req.Test in tests too.
+config :beamjam, :musicbrainz_req_options, plug: {Req.Test, Beamjam.MusicBrainz}
+
 # Local, gitignored overrides (e.g. database credentials).
 if File.exists?(Path.expand("test.secret.exs", __DIR__)) do
   import_config "test.secret.exs"

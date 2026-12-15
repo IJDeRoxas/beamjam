@@ -15,8 +15,11 @@ defmodule Beamjam.Rooms.Room do
     field :is_playing, :boolean, default: false
     field :shuffle, :boolean, default: false
     field :discover, :boolean, default: false
+    field :discover_session, :integer, default: 0
     field :dj_mode, :boolean, default: false
     field :current_song_id, :integer
+    field :play_history, {:array, :integer}, default: []
+    field :forward_history, {:array, :integer}, default: []
 
     belongs_to :user, Beamjam.Accounts.User
     has_many :room_songs, Beamjam.Rooms.RoomSong

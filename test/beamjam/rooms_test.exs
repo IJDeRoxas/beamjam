@@ -223,6 +223,34 @@ defmodule Beamjam.RoomsTest do
       assert Rooms.current_song(reload(room)).playback_seconds == 20
     end
 
+    test "previous_song/1 walks back through the play history" do
+      room = room_fixture(user_scope_fixture())
+      first = room_song_fixture(room, %{title: "First", youtube_id: "vid-1"})
+      _second = room_song_fixture(room, %{title: "Second", youtube_id: "vid-2"})
+      _third = room_song_fixture(room, %{title: "Third", youtube_id: "vid-3"})
+
+      # Nothing played yet.
+      assert {:error, :no_previous} = Rooms.previous_song(room)
+
+      assert {:ok, _} = Rooms.advance_queue(room, first.id)
+      second = Rooms.current_song(reload(room))
+      assert second.youtube_id == "vid-2"
+
+      assert {:ok, _} = Rooms.advance_queue(reload(room), second.id)
+      assert Rooms.current_song(reload(room)).youtube_id == "vid-3"
+
+      # Repeated presses walk further back, not just one song.
+      assert {:ok, song} = Rooms.previous_song(reload(room))
+      assert song.youtube_id == "vid-2"
+
+      assert {:ok, song} = Rooms.previous_song(reload(room))
+      assert song.youtube_id == "vid-1"
+      assert Rooms.current_song(reload(room)).id == first.id
+
+      # The song we came from is queued again.
+      assert Enum.find(Rooms.list_playlist(room), &(&1.youtube_id == "vid-3")).played_at == nil
+    end
+
     test "shuffle plays every song once per cycle" do
       room = room_fixture(user_scope_fixture())
       songs = for i <- 1..3, do: room_song_fixture(room, %{title: "Song #{i}"})
@@ -242,37 +270,144 @@ defmodule Beamjam.RoomsTest do
       assert Enum.all?(Rooms.list_playlist(room), &is_nil(&1.played_at))
     end
 
-    test "discover_songs/1 appends similar songs and skips known ones" do
+    test "discover_next_song/1 plays a similar song without adding it to the queue" do
       room = room_fixture(user_scope_fixture())
-      current = room_song_fixture(room, %{title: "Some song", youtube_id: "vid-1"})
+      queued = room_song_fixture(room, %{title: "Some Artist - Some song", youtube_id: "vid-1"})
+      {:ok, room} = Rooms.set_discover(room, true)
 
-      Req.Test.stub(Beamjam.YouTube, fn conn ->
-        Req.Test.json(conn, %{
-          "items" => [
-            youtube_item("vid-1", "Already here"),
-            youtube_item("vid-2", "Similar one"),
-            youtube_item("vid-3", "Similar two")
-          ]
-        })
-      end)
+      stub_youtube([youtube_item("vid-2", "Another Artist - Similar one")], %{
+        "vid-1" => "Some ArtistVEVO"
+      })
 
-      assert {:ok, 2} = Rooms.discover_songs(room)
-      assert Enum.map(Rooms.list_playlist(room), & &1.youtube_id) == ["vid-1", "vid-2", "vid-3"]
-      assert Rooms.current_song(reload(room)).id == current.id
+      stub_music_brainz([%{"name" => "rock", "count" => 3}])
+
+      assert {:ok, song} = Rooms.discover_next_song(room)
+      assert song.discovered
+      assert song.youtube_id == "vid-2"
+      assert Rooms.current_song(reload(room)).id == song.id
+      assert reload(room).is_playing
+
+      # The queue itself is untouched.
+      assert Enum.map(Rooms.list_playlist(room), & &1.id) == [queued.id]
     end
 
-    test "maybe_discover/1 only tops up when discover is on and the queue is low" do
+    test "discover_next_song/1 skips repeats within a session but not after it ends" do
+      room = room_fixture(user_scope_fixture())
+      room_song_fixture(room, %{title: "Artist - First", youtube_id: "vid-1"})
+      {:ok, room} = Rooms.set_discover(room, true)
+
+      stub_youtube([youtube_item("vid-2", "Artist - Second")], %{"vid-1" => "Artist"})
+      stub_music_brainz([])
+
+      assert {:ok, first} = Rooms.discover_next_song(room)
+      assert first.youtube_id == "vid-2"
+
+      # The same result is now skipped, the next fresh one is played.
+      stub_youtube(
+        [youtube_item("vid-2", "Artist - Second"), youtube_item("vid-3", "Artist - Third")],
+        %{"vid-1" => "Artist"}
+      )
+
+      assert {:ok, second} = Rooms.discover_next_song(reload(room))
+      assert second.youtube_id == "vid-3"
+
+      # Leaving the room / turning Discover off ends the session: old
+      # discoveries become playable again.
+      :ok = Rooms.end_discover_session(reload(room))
+      stub_youtube([youtube_item("vid-2", "Artist - Second")], %{"vid-1" => "Artist"})
+
+      assert {:ok, again} = Rooms.discover_next_song(reload(room))
+      assert again.youtube_id == "vid-2"
+    end
+
+    test "advance_queue/2 plays a Discover song when the queue is exhausted" do
+      room = room_fixture(user_scope_fixture())
+      queued = room_song_fixture(room, %{title: "Artist - Only", youtube_id: "vid-1"})
+      {:ok, room} = Rooms.set_discover(room, true)
+
+      stub_youtube([youtube_item("vid-2", "Artist - Similar")], %{"vid-1" => "Artist"})
+      stub_music_brainz([])
+
+      assert {:ok, song} = Rooms.advance_queue(room, queued.id)
+      assert song.discovered
+      assert song.youtube_id == "vid-2"
+      assert Enum.map(Rooms.list_playlist(room), & &1.id) == [queued.id]
+    end
+
+    test "discover_next_song/1 prefers official and lyric videos over medleys" do
+      room = room_fixture(user_scope_fixture())
+      room_song_fixture(room, %{title: "Artist - First", youtube_id: "vid-1"})
+      {:ok, room} = Rooms.set_discover(room, true)
+
+      stub_youtube(
+        [
+          youtube_item("vid-medley", "Artist - Greatest Hits Medley"),
+          youtube_item("vid-plain", "Artist - Second (live at home)"),
+          youtube_item("vid-lyrics", "Artist - Second (Lyrics)")
+        ],
+        %{"vid-1" => "Artist"}
+      )
+
+      stub_music_brainz([])
+
+      assert {:ok, song} = Rooms.discover_next_song(room)
+      assert song.youtube_id == "vid-lyrics"
+
+      # A medley is still played when nothing better is available.
+      stub_youtube([youtube_item("vid-medley", "Artist - Greatest Hits Medley")], %{
+        "vid-1" => "Artist"
+      })
+
+      assert {:ok, medley} = Rooms.discover_next_song(reload(room))
+      assert medley.youtube_id == "vid-medley"
+    end
+
+    test "discover_next_song/1 prefers channels with many subscribers over low quality covers" do
+      room = room_fixture(user_scope_fixture())
+      room_song_fixture(room, %{title: "Artist - First", youtube_id: "vid-1"})
+      {:ok, room} = Rooms.set_discover(room, true)
+
+      stub_youtube(
+        [
+          youtube_item("vid-cover", "Artist - Second (Cover)", "chan-cover"),
+          youtube_item("vid-big", "Artist - Second (Cover)", "chan-big")
+        ],
+        %{"vid-1" => "Artist"},
+        %{"chan-cover" => 12, "chan-big" => 2_000_000}
+      )
+
+      stub_music_brainz([])
+
+      assert {:ok, song} = Rooms.discover_next_song(room)
+      assert song.youtube_id == "vid-big"
+    end
+
+    test "next_song/1 keeps discovering once the queue is exhausted" do
+      room = room_fixture(user_scope_fixture())
+      queued = room_song_fixture(room, %{title: "Artist - Only", youtube_id: "vid-1"})
+      {:ok, room} = Rooms.set_discover(room, true)
+
+      stub_youtube(
+        [youtube_item("vid-2", "Artist - Second"), youtube_item("vid-3", "Artist - Third")],
+        %{"vid-1" => "Artist"}
+      )
+
+      stub_music_brainz([])
+
+      assert {:ok, first} = Rooms.advance_queue(room, queued.id)
+      assert first.youtube_id == "vid-2"
+
+      # Clicking next after the queue ran out keeps Discover going.
+      assert {:ok, second} = Rooms.next_song(reload(room))
+      assert second.discovered
+      assert second.youtube_id == "vid-3"
+    end
+
+    test "discover_next_song/1 does nothing when Discover is off" do
       room = room_fixture(user_scope_fixture())
       room_song_fixture(room)
 
-      Req.Test.stub(Beamjam.YouTube, fn conn ->
-        Req.Test.json(conn, %{"items" => [youtube_item("vid-9", "Found")]})
-      end)
-
-      assert {:ok, 0} = Rooms.maybe_discover(room)
-
-      {:ok, _room} = Rooms.set_discover(room, true)
-      assert {:ok, 1} = Rooms.maybe_discover(reload(room))
+      assert {:error, :discover_off} = Rooms.discover_next_song(room)
     end
 
     test "remove_song/2 moves on when the current song is removed" do
@@ -320,6 +455,96 @@ defmodule Beamjam.RoomsTest do
       assert {:error, :not_found} = Rooms.save_song_position(room, 0, 42)
     end
 
+    test "previous_song/1 remembers the last song of a finished cycle" do
+      room = room_fixture(user_scope_fixture())
+      first = room_song_fixture(room, %{title: "First", youtube_id: "vid-1"})
+      _second = room_song_fixture(room, %{title: "Second", youtube_id: "vid-2"})
+      _third = room_song_fixture(room, %{title: "Third", youtube_id: "vid-3"})
+
+      # Play through the whole queue: the cycle restarts at the first song.
+      for _ <- 1..3 do
+        current = Rooms.current_song(reload(room))
+        assert {:ok, _} = Rooms.advance_queue(reload(room), current.id)
+      end
+
+      assert Rooms.current_song(reload(room)).id == first.id
+
+      # Previous goes back to the last song that played, not the last in queue.
+      assert {:ok, song} = Rooms.previous_song(reload(room))
+      assert song.youtube_id == "vid-3"
+    end
+
+    test "previous_song/1 goes back to the last played Discover song" do
+      room = room_fixture(user_scope_fixture())
+      queued = room_song_fixture(room, %{title: "Artist - Only", youtube_id: "vid-1"})
+      {:ok, room} = Rooms.set_discover(room, true)
+
+      stub_music_brainz([])
+      stub_youtube([youtube_item("vid-2", "Artist - Second")], %{"vid-1" => "Artist"})
+
+      # The queue runs out and Discover takes over.
+      assert {:ok, first} = Rooms.advance_queue(room, queued.id)
+      assert first.discovered
+
+      stub_youtube([youtube_item("vid-3", "Artist - Third")], %{"vid-1" => "Artist"})
+      assert {:ok, second} = Rooms.next_song(reload(room))
+      assert second.discovered
+
+      # Previous replays the Discover song that played last, instead of
+      # jumping back to the last queued song.
+      assert {:ok, song} = Rooms.previous_song(reload(room))
+      assert song.id == first.id
+
+      # The list is persisted: next walks forward to the song we came from
+      # instead of discovering a new one or jumping to the queue.
+      assert reload(room).forward_history == [second.id]
+      assert {:ok, song} = Rooms.next_song(reload(room))
+      assert song.id == second.id
+      assert reload(room).forward_history == []
+    end
+
+    test "previous_song/1 goes back after a Discover session ends" do
+      room = room_fixture(user_scope_fixture())
+      queued = room_song_fixture(room, %{title: "Artist - Only", youtube_id: "vid-1"})
+      {:ok, room} = Rooms.set_discover(room, true)
+
+      stub_music_brainz([])
+      stub_youtube([youtube_item("vid-2", "Artist - Second")], %{"vid-1" => "Artist"})
+      assert {:ok, first} = Rooms.advance_queue(room, queued.id)
+
+      stub_youtube([youtube_item("vid-3", "Artist - Third")], %{"vid-1" => "Artist"})
+      assert {:ok, second} = Rooms.next_song(reload(room))
+
+      # Opening the room when nobody is listening ends the old session and
+      # prunes its Discover songs.
+      :ok = Rooms.end_discover_session(reload(room))
+
+      # Previous still replays the last Discover song that played...
+      assert {:ok, song} = Rooms.previous_song(reload(room))
+      assert song.id == first.id
+
+      # ...and next returns to the one we came from, even after the pruning.
+      assert {:ok, song} = Rooms.next_song(reload(room))
+      assert song.id == second.id
+    end
+
+    test "start_song/2 starts a new branch and clears the forward history" do
+      room = room_fixture(user_scope_fixture())
+      first = room_song_fixture(room, %{title: "First", youtube_id: "vid-1"})
+      second = room_song_fixture(room, %{title: "Second", youtube_id: "vid-2"})
+      third = room_song_fixture(room, %{title: "Third", youtube_id: "vid-3"})
+
+      assert {:ok, _} = Rooms.start_song(room, second.id)
+      assert {:ok, _} = Rooms.previous_song(reload(room))
+      assert reload(room).forward_history == [second.id]
+
+      assert {:ok, _} = Rooms.start_song(reload(room), third.id)
+      assert reload(room).forward_history == []
+      assert reload(room).current_song_id == third.id
+      assert Rooms.current_song(reload(room)).id == third.id
+      assert reload(room).play_history |> hd() == first.id
+    end
+
     test "set_playing/2, set_shuffle/2 and set_discover/2 store room state" do
       room = room_fixture(user_scope_fixture())
 
@@ -338,13 +563,45 @@ defmodule Beamjam.RoomsTest do
 
   defp reload(room), do: Rooms.get_room_by_slug!(room.slug)
 
-  defp youtube_item(video_id, title) do
+  defp youtube_item(video_id, title, channel_id \\ "chan-default") do
     %{
       "id" => %{"videoId" => video_id},
       "snippet" => %{
         "title" => title,
+        "channelId" => channel_id,
         "thumbnails" => %{"default" => %{"url" => "https://example.com/#{video_id}.jpg"}}
       }
     }
+  end
+
+  defp stub_youtube(search_items, channel_titles, subscribers \\ %{}) do
+    Req.Test.stub(Beamjam.YouTube, fn conn ->
+      case conn.request_path do
+        "/youtube/v3/videos" ->
+          items =
+            for {id, channel} <- channel_titles do
+              %{"id" => id, "snippet" => %{"channelTitle" => channel}}
+            end
+
+          Req.Test.json(conn, %{"items" => items})
+
+        "/youtube/v3/channels" ->
+          items =
+            for {id, count} <- subscribers do
+              %{"id" => id, "statistics" => %{"subscriberCount" => to_string(count)}}
+            end
+
+          Req.Test.json(conn, %{"items" => items})
+
+        _search ->
+          Req.Test.json(conn, %{"items" => search_items})
+      end
+    end)
+  end
+
+  defp stub_music_brainz(tags) do
+    Req.Test.stub(Beamjam.MusicBrainz, fn conn ->
+      Req.Test.json(conn, %{"artists" => [%{"tags" => tags}]})
+    end)
   end
 end

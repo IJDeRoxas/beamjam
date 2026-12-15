@@ -44,7 +44,7 @@ defmodule BeamjamWeb.RoomLive.Show do
 
       <ShareModal.share_modal :if={@show_share} share_url={@share_url} />
 
-      <div class="mt-6 grid gap-6 lg:grid-cols-2">
+      <div id="room-shortcuts" phx-hook=".RoomShortcuts" class="mt-6 grid gap-6 lg:grid-cols-2">
         <Player.player
           room={@room}
           current_song={@current_song}
@@ -72,6 +72,52 @@ defmodule BeamjamWeb.RoomLive.Show do
           queue={@streams.queue}
         />
       </div>
+
+      <%!-- Spotify-style shortcuts: Cmd/Ctrl + Right/Left play the next/previous song. --%>
+      <script :type={Phoenix.LiveView.ColocatedHook} name=".RoomShortcuts">
+        export default {
+          mounted() {
+            this.onKeydown = (event) => {
+              const modifier = event.metaKey || event.ctrlKey
+              const target = event.target
+              const typing =
+                target instanceof HTMLElement &&
+                (target.isContentEditable ||
+                  ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+
+              if (!modifier || typing) return
+
+              if (event.key === "ArrowRight") {
+                event.preventDefault()
+                this.pushEvent("next", {})
+              } else if (event.key === "ArrowLeft") {
+                event.preventDefault()
+                this.pushEvent("previous", {})
+              }
+            }
+
+            window.addEventListener("keydown", this.onKeydown)
+
+            // Media keys from headphones/earbuds (Bluetooth next/previous).
+            if ("mediaSession" in navigator) {
+              navigator.mediaSession.setActionHandler("nexttrack", () =>
+                this.pushEvent("next", {})
+              )
+              navigator.mediaSession.setActionHandler("previoustrack", () =>
+                this.pushEvent("previous", {})
+              )
+            }
+          },
+          destroyed() {
+            window.removeEventListener("keydown", this.onKeydown)
+
+            if ("mediaSession" in navigator) {
+              navigator.mediaSession.setActionHandler("nexttrack", null)
+              navigator.mediaSession.setActionHandler("previoustrack", null)
+            }
+          }
+        }
+      </script>
     </Layouts.app>
     """
   end
@@ -169,12 +215,25 @@ defmodule BeamjamWeb.RoomLive.Show do
     if can_queue?(socket), do: play_next(socket), else: deny_queue_change(socket)
   end
 
+  def handle_event("previous", _params, socket) do
+    if can_queue?(socket) do
+      case Rooms.previous_song(socket.assigns.room) do
+        {:ok, _song} ->
+          Rooms.broadcast_room(socket.assigns.room, :queue_updated)
+          {:noreply, refresh_room(socket)}
+
+        {:error, _reason} ->
+          {:noreply, socket}
+      end
+    else
+      deny_queue_change(socket)
+    end
+  end
+
   def handle_event("song_ended", %{"song_id" => song_id}, socket) do
     current = socket.assigns.current_song
 
     if current && to_string(current.id) == to_string(song_id) do
-      socket = if can_queue?(socket), do: maybe_top_up(socket), else: socket
-
       case Rooms.advance_queue(socket.assigns.room, song_id) do
         {:ok, song} ->
           Rooms.broadcast_room(socket.assigns.room, :queue_updated)
@@ -246,30 +305,7 @@ defmodule BeamjamWeb.RoomLive.Show do
       case Rooms.set_discover(socket.assigns.room, not socket.assigns.room.discover) do
         {:ok, room} ->
           Rooms.broadcast_room(room, :settings)
-          socket = assign(socket, :room, merge_settings(socket.assigns.room, room))
-
-          socket =
-            if room.discover do
-              case Rooms.maybe_discover(room) do
-                {:ok, count} when count > 0 ->
-                  Rooms.broadcast_room(room, :queue_updated)
-                  refresh_room(socket)
-
-                {:error, _reason} ->
-                  put_flash(
-                    socket,
-                    :error,
-                    "Could not discover songs right now. Check the YouTube API configuration."
-                  )
-
-                _ ->
-                  socket
-              end
-            else
-              socket
-            end
-
-          {:noreply, socket}
+          {:noreply, assign(socket, :room, merge_settings(socket.assigns.room, room))}
 
         {:error, _changeset} ->
           {:noreply, socket}
@@ -431,18 +467,6 @@ defmodule BeamjamWeb.RoomLive.Show do
     (socket.assigns.current_song && socket.assigns.current_song.id) != (song && song.id)
   end
 
-  # While Discover is on, keep a few songs queued ahead of the current one.
-  defp maybe_top_up(socket) do
-    if socket.assigns.room.discover do
-      case Rooms.maybe_discover(socket.assigns.room) do
-        {:ok, count} when count > 0 -> refresh_room(socket)
-        _ -> socket
-      end
-    else
-      socket
-    end
-  end
-
   defp merge_settings(current, updated) do
     %{
       current
@@ -547,6 +571,12 @@ defmodule BeamjamWeb.RoomLive.Show do
   defp subscribe_presence(room, token, socket) do
     topic = Presence.room_topic(room.id)
     Phoenix.PubSub.subscribe(Beamjam.PubSub, topic)
+
+    # Nobody was watching: the previous discover session is over, so its songs
+    # can be played again.
+    if map_size(Presence.list(topic)) == 0 do
+      Rooms.end_discover_session(room)
+    end
 
     user = socket.assigns.current_scope && socket.assigns.current_scope.user
 
