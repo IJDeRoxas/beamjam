@@ -213,7 +213,9 @@ defmodule BeamjamWeb.RoomLive.Show do
             {:noreply, refresh_room(socket)}
           else
             Rooms.broadcast_room(room, :playback)
-            {:noreply, assign(socket, :room, %{socket.assigns.room | is_playing: room.is_playing})}
+
+            {:noreply,
+             assign(socket, :room, %{socket.assigns.room | is_playing: room.is_playing})}
           end
 
         {:error, :empty_queue} ->

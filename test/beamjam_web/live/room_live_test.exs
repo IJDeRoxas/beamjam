@@ -97,6 +97,13 @@ defmodule BeamjamWeb.RoomLiveTest do
       refute html =~ "youtube-shield"
     end
 
+    test "renders the per-viewer blinds control for everyone", %{room: room} do
+      {:ok, show_live, _html} = live(build_conn(), ~p"/rooms/#{room.slug}")
+
+      assert has_element?(show_live, "#blinds-toggle[aria-pressed='false']")
+      assert has_element?(show_live, "#blinds-overlay .blinds-slat")
+    end
+
     test "owner sees the edit link", %{conn: conn, room: room} do
       {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
 
@@ -179,7 +186,8 @@ defmodule BeamjamWeb.RoomLiveTest do
 
       assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).id == second.id
       assert Rooms.get_room_by_slug!(room.slug).is_playing
-      assert_push_event(show_live, "player:load", %{song_id: second.id})
+      second_id = second.id
+      assert_push_event(show_live, "player:load", %{song_id: ^second_id})
     end
 
     test "shares the room link in a modal", %{conn: conn, room: room} do

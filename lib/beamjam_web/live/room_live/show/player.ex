@@ -31,7 +31,7 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
         <div class="relative my-auto w-full">
           <div
             id="youtube-player"
-            class="aspect-video w-full"
+            class="relative aspect-video w-full overflow-hidden rounded-lg bg-black"
             phx-hook=".YouTubePlayer"
             phx-update="ignore"
             data-video-id={@current_song && @current_song.youtube_id}
@@ -41,6 +41,37 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
             data-position-url={~p"/rooms/#{@room.slug}/position"}
             data-presence-token={@presence_token}
           >
+            <%!-- Per-viewer blinds: purely local, the video keeps playing
+            underneath while the slats cover it. The hook manages this
+            subtree (phx-update="ignore"), so no server state is involved. --%>
+            <div
+              id="blinds-overlay"
+              class="pointer-events-none absolute inset-0 z-10 flex flex-col"
+              aria-hidden="true"
+            >
+              <div
+                :for={index <- 1..12}
+                class="blinds-slat flex-1 origin-top scale-y-0 bg-slate-950 transition-transform duration-500 ease-in-out"
+                style={"transition-delay: #{(index - 1) * 30}ms"}
+              >
+              </div>
+            </div>
+
+            <button
+              id="blinds-toggle"
+              type="button"
+              class="absolute right-2 top-2 z-20 inline-flex items-center justify-center rounded-full bg-black/60 p-1.5 text-white backdrop-blur transition hover:bg-black/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              aria-pressed="false"
+              aria-label="Close blinds"
+              title="Close blinds"
+            >
+              <span data-blinds-icon="close">
+                <.icon name="hero-eye-slash" class="size-4" />
+              </span>
+              <span data-blinds-icon="open" class="hidden">
+                <.icon name="hero-eye" class="size-4" />
+              </span>
+            </button>
           </div>
 
           <%!-- DJ mode: visitors can watch but not pause, seek or press the
@@ -68,6 +99,8 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               this.lastSaved = null
               this.isLeader = false
               this.listenerCount = 0
+
+              this.setupBlinds()
 
               // The server pushes the current song whenever the queue changes.
               this.handleEvent("player:load", ({song_id, video_id, position, playing}) => {
@@ -303,6 +336,49 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               return window.__youtubeIframeApi
             },
 
+            // Blinds are a per-viewer preference: the slats cover the video
+            // while the iframe keeps playing underneath. The state lives in
+            // localStorage, never on the server.
+            setupBlinds() {
+              this.blindsOverlay = this.el.querySelector("#blinds-overlay")
+              this.blindsButton = this.el.querySelector("#blinds-toggle")
+              this.blindsSlats = Array.from(this.el.querySelectorAll(".blinds-slat"))
+              this.blindsIconOpen = this.el.querySelector("[data-blinds-icon='open']")
+              this.blindsIconClose = this.el.querySelector("[data-blinds-icon='close']")
+
+              let stored = null
+              try { stored = localStorage.getItem("beamjam:blinds") } catch (_error) {}
+              this.applyBlinds(stored === "closed")
+
+              this.onBlindsClick = () => this.applyBlinds(!this.blindsClosed)
+              this.blindsButton.addEventListener("click", this.onBlindsClick)
+            },
+
+            applyBlinds(closed) {
+              this.blindsClosed = closed
+
+              this.blindsSlats.forEach((slat) => {
+                slat.classList.toggle("scale-y-100", closed)
+                slat.classList.toggle("scale-y-0", !closed)
+              })
+
+              // While closed the overlay swallows clicks, so the covered
+              // player cannot be interacted with through the slats.
+              this.blindsOverlay.classList.toggle("pointer-events-auto", closed)
+              this.blindsOverlay.classList.toggle("pointer-events-none", !closed)
+
+              const label = closed ? "Open blinds" : "Close blinds"
+              this.blindsButton.setAttribute("aria-pressed", String(closed))
+              this.blindsButton.setAttribute("aria-label", label)
+              this.blindsButton.setAttribute("title", label)
+              this.blindsIconOpen.classList.toggle("hidden", !closed)
+              this.blindsIconClose.classList.toggle("hidden", closed)
+
+              try {
+                localStorage.setItem("beamjam:blinds", closed ? "closed" : "open")
+              } catch (_error) {}
+            },
+
             destroyed() {
               // Leaving the room: beacon so the server can decide whether
               // this was the last listener before storing the position.
@@ -313,6 +389,9 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               document.removeEventListener("click", this.onGesture)
               document.removeEventListener("visibilitychange", this.saveOnHide)
               window.removeEventListener("pagehide", this.saveOnPageHide)
+              if (this.blindsButton) {
+                this.blindsButton.removeEventListener("click", this.onBlindsClick)
+              }
               if (this.player && this.player.destroy) {
                 try { this.player.destroy() } catch (_error) {}
               }
