@@ -97,6 +97,9 @@ defmodule Beamjam.MixProject do
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": ["compile", "tailwind beamjam", "esbuild beamjam"],
       "assets.deploy": [
+        # Colocated hooks are extracted into the JS manifest at compile time,
+        # so compile before esbuild reads it.
+        "compile",
         "tailwind beamjam --minify",
         "esbuild beamjam --minify",
         "phx.digest"

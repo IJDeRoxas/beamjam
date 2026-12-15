@@ -63,10 +63,13 @@ defmodule BeamjamWeb.CoreComponents do
     assigns = assign_new(assigns, :id, fn -> "flash-#{assigns.kind}" end)
 
     ~H"""
+    <%!-- Colocated hooks are registered under their fully qualified name.
+    The compiler only rewrites static `phx-hook=".Name"` values, so the
+    dynamic value below must spell out the full name. --%>
     <div
       :if={msg = render_slot(@inner_block) || Phoenix.Flash.get(@flash, @kind)}
       id={@id}
-      phx-hook={@auto_hide && ".FlashAutoHide"}
+      phx-hook={@auto_hide && "BeamjamWeb.CoreComponents.FlashAutoHide"}
       phx-click={JS.push("lv:clear-flash", value: %{key: @kind}) |> hide("##{@id}")}
       role="alert"
       class="toast toast-top toast-end z-50"

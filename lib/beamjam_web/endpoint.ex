@@ -25,6 +25,9 @@ defmodule BeamjamWeb.Endpoint do
     from: :beamjam,
     gzip: not code_reloading?,
     only: BeamjamWeb.static_paths(),
+    # Digested root files (e.g. site-fa1b....webmanifest) don't match the exact
+    # entries in :only, so allow their prefixes as well.
+    only_matching: ~w(favicon robots site),
     raise_on_missing_only: code_reloading?
 
   # Code reloading can be explicitly enabled under the
