@@ -6,6 +6,7 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
 
   attr :room, Beamjam.Rooms.Room, required: true
   attr :current_song, :any, default: nil
+  attr :position, :integer, default: 0
   attr :playlist_empty, :boolean, required: true
   attr :is_host, :boolean, required: true
   attr :can_queue, :boolean, required: true
@@ -36,7 +37,7 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
             phx-update="ignore"
             data-video-id={@current_song && @current_song.youtube_id}
             data-song-id={@current_song && @current_song.id}
-            data-position={if @current_song, do: @current_song.playback_seconds, else: 0}
+            data-position={@position}
             data-playing={to_string(@room.is_playing)}
             data-position-url={~p"/rooms/#{@room.slug}/position"}
             data-presence-token={@presence_token}
@@ -72,6 +73,22 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
                 <.icon name="hero-eye" class="size-4" />
               </span>
             </button>
+
+            <%!-- Autoplay prompt: browsers block audio until the first user
+            gesture. The hook reveals it when playback could not start. --%>
+            <div id="autoplay-prompt" class="absolute inset-0 z-30 hidden">
+              <button
+                id="autoplay-prompt-button"
+                type="button"
+                class="flex h-full w-full flex-col items-center justify-center gap-3 bg-black/60 text-white"
+                aria-label="Click to play"
+              >
+                <span class="flex size-14 items-center justify-center rounded-full bg-white/90 text-slate-900 shadow-lg">
+                  <.icon name="hero-play" class="size-7" />
+                </span>
+                <span class="text-sm font-medium">Click to play</span>
+              </button>
+            </div>
           </div>
 
           <%!-- DJ mode: visitors can watch but not pause, seek or press the
@@ -99,17 +116,23 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               this.lastSaved = null
               this.isLeader = false
               this.listenerCount = 0
+              this.hasPlayed = false
+              this.syncPosition = null
+              this.syncAt = 0
 
               this.setupBlinds()
+              this.setupAutoplay()
 
               // The server pushes the current song whenever the queue changes.
               this.handleEvent("player:load", ({song_id, video_id, position, playing}) => {
                 this.pendingPlaying = playing
+                this.trackPlaying(position || 0, playing)
 
                 if (song_id === this.songId && this.player) {
                   // Same song, e.g. looping a one-song queue: restart if it ended.
                   if (this.ready && this.player.getPlayerState() === window.YT.PlayerState.ENDED) {
                     this.player.seekTo(position || 0, true)
+                    this.setSyncPoint(position || 0)
                   }
                   this.applyPlayback(playing)
                   return
@@ -118,6 +141,7 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
                 this.savePosition()
                 this.lastSaved = null
                 this.songId = song_id
+                this.setSyncPoint(position || 0)
 
                 if (this.player) {
                   if (!this.ready) {
@@ -139,12 +163,27 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
                 this.savePosition()
                 this.lastSaved = null
                 this.songId = null
+                this.syncPosition = null
+                this.positionBase = 0
+                this.playingSince = null
+                this.hideAutoplayPrompt()
                 if (this.player && this.player.stopVideo) this.player.stopVideo()
               })
 
               this.handleEvent("player:apply", ({playing}) => {
                 this.pendingPlaying = playing
+                this.setPlaying(playing)
+                this.adjustSyncPoint(playing)
+                if (!playing) this.hideAutoplayPrompt()
                 if (this.ready) this.applyPlayback(playing)
+              })
+
+              // The leader shares its player's time; every viewer keeps the
+              // latest point and corrects itself when it drifts away from it.
+              this.handleEvent("player:sync", ({song_id, position}) => {
+                if (this.songId == null || String(song_id) !== String(this.songId)) return
+                this.setSyncPoint(position)
+                this.checkDrift()
               })
 
               // The server tells us how many listeners are in the room and
@@ -162,6 +201,12 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               this.saveTimer = setInterval(() => {
                 if (this.isLeader) this.savePosition()
               }, 5000)
+
+              // The leader broadcasts its position every second while the
+              // room plays; viewers compare their player to the latest sync
+              // point every second and seek when they drift too far.
+              this.tickTimer = setInterval(() => this.tick(), 1000)
+              this.syncTimer = setInterval(() => this.checkDrift(), 1000)
               this.saveOnHide = () => {
                 if (document.visibilityState === "hidden") this.savePosition({beacon: true})
               }
@@ -184,8 +229,7 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
                 // Autoplay may have been blocked: the first space press
                 // starts the video instead of toggling it.
                 if (this.waitingForGesture) {
-                  this.waitingForGesture = false
-                  this.applyState(true)
+                  this.unlockAutoplay()
                 } else {
                   this.pushEvent("toggle_playback", {})
                 }
@@ -197,8 +241,7 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               this.onGesture = (event) => {
                 if (!this.waitingForGesture) return
                 if (event.target.closest && event.target.closest("[phx-click]")) return
-                this.waitingForGesture = false
-                this.applyState(true)
+                this.unlockAutoplay()
               }
               document.addEventListener("click", this.onGesture)
 
@@ -252,10 +295,19 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
             onStateChange(event) {
               const state = event.data
 
+              if (state === window.YT.PlayerState.PLAYING) {
+                // Playback actually started: autoplay was not blocked after all.
+                this.hasPlayed = true
+                this.waitingForGesture = false
+                this.hideAutoplayPrompt()
+              }
+
               if (!this.remote) {
                 if (state === window.YT.PlayerState.PLAYING) {
                   this.pushEvent("playback", {playing: true})
-                } else if (state === window.YT.PlayerState.PAUSED) {
+                } else if (state === window.YT.PlayerState.PAUSED && this.hasPlayed) {
+                  // A blocked autoplay can report PAUSED before anything ever
+                  // played: only a real pause should pause the room.
                   this.pushEvent("playback", {playing: false})
                 } else if (state === window.YT.PlayerState.ENDED) {
                   this.savePosition()
@@ -295,22 +347,29 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               this.pendingPlaying = playing
               if (!this.player || !this.ready) return
               this.remote = true
-              if (playing) this.player.playVideo()
-              else this.player.pauseVideo()
+              if (playing) {
+                this.player.playVideo()
+              } else {
+                this.player.pauseVideo()
+                this.hideAutoplayPrompt()
+              }
               setTimeout(() => { this.remote = false }, 800)
             },
 
-            // Plays the video; if the browser blocked autoplay, arms a
-            // retry on the next user gesture.
+            // Plays the video; if the browser blocked autoplay, shows the
+            // click-to-play prompt and arms a retry on the next gesture.
             requestPlay() {
               this.applyState(true)
               clearTimeout(this.autoplayCheck)
               this.autoplayCheck = setTimeout(() => {
                 if (!this.player || !this.ready) return
                 const state = this.player.getPlayerState()
-                this.waitingForGesture =
+                const blocked =
                   state !== window.YT.PlayerState.PLAYING &&
                   state !== window.YT.PlayerState.BUFFERING
+                this.waitingForGesture = blocked
+                if (blocked) this.showAutoplayPrompt()
+                else this.hideAutoplayPrompt()
               }, 2000)
             },
 
@@ -334,6 +393,107 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
                 })
               }
               return window.__youtubeIframeApi
+            },
+
+            // Browsers refuse to play audio before the visitor interacts with
+            // the page. The prompt turns that blocked autoplay into one clear
+            // click, and the click jumps to where the room is by then.
+            setupAutoplay() {
+              this.autoplayPrompt = this.el.querySelector("#autoplay-prompt")
+              this.positionBase = parseInt(this.el.dataset.position || "0", 10) || 0
+              this.playingSince =
+                this.songId && this.pendingPlaying ? Date.now() : null
+
+              this.onAutoplayClick = () => this.unlockAutoplay()
+              if (this.autoplayPrompt) {
+                this.autoplayPrompt.addEventListener("click", this.onAutoplayClick)
+              }
+            },
+
+            showAutoplayPrompt() {
+              if (!this.autoplayPrompt) return
+              this.autoplayPrompt.classList.remove("hidden")
+            },
+
+            hideAutoplayPrompt() {
+              if (!this.autoplayPrompt) return
+              this.autoplayPrompt.classList.add("hidden")
+            },
+
+            unlockAutoplay() {
+              this.hideAutoplayPrompt()
+              this.waitingForGesture = false
+              if (!this.player || !this.ready || !this.pendingPlaying) return
+
+              // The room kept playing while we were blocked: seek to the
+              // estimated current position instead of starting behind.
+              const elapsed =
+                this.playingSince == null ? 0 : (Date.now() - this.playingSince) / 1000
+              const target = Math.floor(this.positionBase + elapsed)
+              if (target > 0) this.player.seekTo(target, true)
+
+              this.applyState(true)
+            },
+
+            // Remember the room position a song started at, so a blocked
+            // viewer can catch up when it finally gets to play.
+            trackPlaying(position, playing) {
+              this.positionBase = position || 0
+              this.playingSince = playing ? Date.now() : null
+            },
+
+            setPlaying(playing) {
+              if (playing && this.playingSince == null) {
+                this.playingSince = Date.now()
+              } else if (!playing && this.playingSince != null) {
+                this.positionBase += (Date.now() - this.playingSince) / 1000
+                this.playingSince = null
+              }
+            },
+
+            setSyncPoint(position) {
+              this.syncPosition = position
+              this.syncAt = Date.now()
+            },
+
+            // Pausing freezes the expected position; resuming restarts the clock.
+            adjustSyncPoint(playing) {
+              if (this.syncPosition == null) return
+              const now = Date.now()
+
+              if (playing) {
+                this.syncAt = now
+              } else {
+                this.syncPosition += (now - this.syncAt) / 1000
+                this.syncAt = now
+              }
+            },
+
+            // Only the leader reports its time: it is the reference everyone
+            // else follows.
+            tick() {
+              if (!this.isLeader || !this.pendingPlaying) return
+              if (!this.player || !this.ready || !this.songId) return
+              if (!this.player.getCurrentTime) return
+              if (this.player.getPlayerState() !== window.YT.PlayerState.PLAYING) return
+
+              this.pushEvent("playback_tick", {
+                song_id: this.songId,
+                seconds: Math.floor(this.player.getCurrentTime())
+              })
+            },
+
+            // Viewers seek to the expected position when they fall too far
+            // behind (slow start, buffering) or run too far ahead.
+            checkDrift() {
+              if (this.isLeader || this.syncPosition == null) return
+              if (!this.player || !this.ready) return
+              if (this.player.getPlayerState() !== window.YT.PlayerState.PLAYING) return
+
+              const expected = this.syncPosition + (Date.now() - this.syncAt) / 1000
+              const drift = this.player.getCurrentTime() - expected
+
+              if (Math.abs(drift) > 2) this.player.seekTo(expected, true)
             },
 
             // Blinds are a per-viewer preference: the slats cover the video
@@ -384,6 +544,8 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               // this was the last listener before storing the position.
               this.savePosition({beacon: true})
               clearInterval(this.saveTimer)
+              clearInterval(this.tickTimer)
+              clearInterval(this.syncTimer)
               clearTimeout(this.autoplayCheck)
               window.removeEventListener("keydown", this.onKeydown)
               document.removeEventListener("click", this.onGesture)
@@ -391,6 +553,9 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               window.removeEventListener("pagehide", this.saveOnPageHide)
               if (this.blindsButton) {
                 this.blindsButton.removeEventListener("click", this.onBlindsClick)
+              }
+              if (this.autoplayPrompt) {
+                this.autoplayPrompt.removeEventListener("click", this.onAutoplayClick)
               }
               if (this.player && this.player.destroy) {
                 try { this.player.destroy() } catch (_error) {}
@@ -410,6 +575,18 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
             class={control_class(@room.shuffle)}
           >
             <.icon name="hero-arrows-right-left" class="size-4" /> Shuffle
+          </button>
+
+          <button
+            id="loop-button"
+            type="button"
+            phx-click="toggle_loop"
+            disabled={@playlist_empty || not @can_queue}
+            aria-pressed={to_string(@room.loop_song)}
+            title="Repeat the current song"
+            class={control_class(@room.loop_song)}
+          >
+            <.icon name="hero-arrow-path" class="size-4" /> Repeat
           </button>
 
           <button

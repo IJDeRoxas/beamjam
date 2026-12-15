@@ -8,6 +8,9 @@ defmodule Beamjam.Rooms.RoomSong do
     field :thumbnail_url, :string
     field :position, :integer, default: 0
     field :playback_seconds, :integer, default: 0
+    # When playback_seconds was last stored, so the current position can be
+    # estimated while the song keeps playing.
+    field :position_updated_at, :utc_datetime
     field :played_at, :utc_datetime
     # Set for songs picked by Discover: they play but stay out of the queue.
     field :discovered, :boolean, default: false

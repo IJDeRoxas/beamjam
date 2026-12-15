@@ -270,6 +270,23 @@ defmodule Beamjam.RoomsTest do
       assert Enum.all?(Rooms.list_playlist(room), &is_nil(&1.played_at))
     end
 
+    test "loop repeats the current song instead of advancing" do
+      room = room_fixture(user_scope_fixture())
+      first = room_song_fixture(room, %{title: "First", youtube_id: "vid-1"})
+      _second = room_song_fixture(room, %{title: "Second", youtube_id: "vid-2"})
+      {:ok, _} = Rooms.save_song_position(room, first.id, 42)
+      {:ok, room} = Rooms.set_loop_song(room, true)
+
+      assert {:ok, song} = Rooms.advance_queue(reload(room), first.id)
+      assert song.id == first.id
+      assert Rooms.current_song(reload(room)).id == first.id
+      assert Rooms.current_song(reload(room)).playback_seconds == 0
+
+      # The loop never traps the room: next still moves on.
+      assert {:ok, next} = Rooms.next_song(reload(room))
+      assert next.id != first.id
+    end
+
     test "discover_next_song/1 plays a similar song without adding it to the queue" do
       room = room_fixture(user_scope_fixture())
       queued = room_song_fixture(room, %{title: "Some Artist - Some song", youtube_id: "vid-1"})
@@ -450,9 +467,32 @@ defmodule Beamjam.RoomsTest do
 
       assert {:ok, saved} = Rooms.save_song_position(room, song.id, 42)
       assert saved.playback_seconds == 42
+      assert saved.position_updated_at
       assert Rooms.current_song(reload(room)).playback_seconds == 42
 
       assert {:error, :not_found} = Rooms.save_song_position(room, 0, 42)
+    end
+
+    test "playback_position/2 projects the stored position while playing" do
+      room = room_fixture(user_scope_fixture())
+      song = room_song_fixture(room)
+
+      assert {:ok, _room} = Rooms.set_playing(room, true)
+      assert {:ok, saved} = Rooms.save_song_position(room, song.id, 42)
+
+      # While paused the estimate is exactly the stored position.
+      assert Rooms.playback_position(%{room | is_playing: false}, saved) == 42
+
+      # Pretend the position was stored ten seconds ago: the estimate moves on.
+      saved
+      |> Ecto.Changeset.change(
+        position_updated_at:
+          DateTime.utc_now() |> DateTime.add(-10, :second) |> DateTime.truncate(:second)
+      )
+      |> Beamjam.Repo.update!()
+
+      room = reload(room)
+      assert Rooms.playback_position(room, Rooms.current_song(room)) in 52..53
     end
 
     test "previous_song/1 remembers the last song of a finished cycle" do
@@ -545,7 +585,7 @@ defmodule Beamjam.RoomsTest do
       assert reload(room).play_history |> hd() == first.id
     end
 
-    test "set_playing/2, set_shuffle/2 and set_discover/2 store room state" do
+    test "set_playing/2, set_shuffle/2, set_discover/2 and set_loop_song/2 store room state" do
       room = room_fixture(user_scope_fixture())
 
       refute room.is_playing
@@ -558,6 +598,10 @@ defmodule Beamjam.RoomsTest do
 
       assert {:ok, room} = Rooms.set_discover(room, true)
       assert room.discover
+
+      refute room.loop_song
+      assert {:ok, room} = Rooms.set_loop_song(room, true)
+      assert room.loop_song
     end
   end
 

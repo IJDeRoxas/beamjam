@@ -298,6 +298,67 @@ defmodule BeamjamWeb.RoomLiveTest do
       assert html =~ ~s(data-position="42")
     end
 
+    test "estimates the current position when the room is playing", %{conn: conn, room: room} do
+      song = room_song_fixture(room)
+      {:ok, _room} = Rooms.set_playing(Rooms.get_room_by_slug!(room.slug), true)
+      {:ok, saved} = Rooms.save_song_position(room, song.id, 42)
+
+      saved
+      |> Ecto.Changeset.change(
+        position_updated_at:
+          DateTime.utc_now() |> DateTime.add(-10, :second) |> DateTime.truncate(:second)
+      )
+      |> Beamjam.Repo.update!()
+
+      {:ok, _show_live, html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      assert [position] = Regex.run(~r/data-position="(\d+)"/, html, capture: :all_but_first)
+      assert String.to_integer(position) in 52..54
+    end
+
+    test "only the leader stores the playback position", %{conn: conn, room: room} do
+      song = room_song_fixture(room)
+
+      {:ok, _leader_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+      {:ok, visitor_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      visitor_live
+      |> render_hook("playback_position", %{"song_id" => song.id, "seconds" => 99})
+
+      assert Rooms.current_song(Rooms.get_room_by_slug!(room.slug)).playback_seconds == 0
+    end
+
+    test "broadcasts the leader's playback ticks to the other listeners", %{
+      conn: conn,
+      room: room
+    } do
+      song = room_song_fixture(room)
+      song_id = song.id
+
+      {:ok, leader_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+      {:ok, visitor_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      leader_live
+      |> render_hook("playback_tick", %{"song_id" => song.id, "seconds" => 12.7})
+
+      assert_push_event(visitor_live, "player:sync", %{song_id: ^song_id, position: 12})
+    end
+
+    test "ignores playback ticks from listeners that are not the leader", %{
+      conn: conn,
+      room: room
+    } do
+      song = room_song_fixture(room)
+
+      {:ok, _leader_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+      {:ok, visitor_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      visitor_live
+      |> render_hook("playback_tick", %{"song_id" => song.id, "seconds" => 5})
+
+      refute_push_event(visitor_live, "player:sync", %{})
+    end
+
     test "tracks listeners and elects the first one as leader", %{conn: conn, room: room} do
       room_song_fixture(room)
 
@@ -322,7 +383,7 @@ defmodule BeamjamWeb.RoomLiveTest do
       assert Enum.map(Rooms.list_playlist(room), & &1.title) == ["Second song"]
     end
 
-    test "toggles shuffle and discover room-wide", %{conn: conn, room: room} do
+    test "toggles shuffle, loop and discover room-wide", %{conn: conn, room: room} do
       room_song_fixture(room)
 
       Req.Test.stub(Beamjam.YouTube, fn conn ->
@@ -335,6 +396,10 @@ defmodule BeamjamWeb.RoomLiveTest do
       show_live |> element("#shuffle-button") |> render_click()
       assert has_element?(show_live, "#shuffle-button[aria-pressed='true']")
       assert Rooms.get_room_by_slug!(room.slug).shuffle
+
+      show_live |> element("#loop-button") |> render_click()
+      assert has_element?(show_live, "#loop-button[aria-pressed='true']")
+      assert Rooms.get_room_by_slug!(room.slug).loop_song
 
       assert has_element?(show_live, "#discover-info-text", "Discover is off")
 

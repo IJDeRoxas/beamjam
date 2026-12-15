@@ -48,6 +48,7 @@ defmodule BeamjamWeb.RoomLive.Show do
         <Player.player
           room={@room}
           current_song={@current_song}
+          position={@current_position || 0}
           playlist_empty={@playlist_empty}
           is_host={@is_host}
           can_queue={can_queue?(@room, @is_host)}
@@ -139,19 +140,20 @@ defmodule BeamjamWeb.RoomLive.Show do
         _ -> false
       end
 
-    listener_count =
+    presences =
       if connected?(socket) do
         Rooms.subscribe_room(room)
         subscribe_presence(room, presence_token, socket)
       else
-        0
+        %{}
       end
 
     socket =
       socket
       |> assign(:page_title, room.name)
       |> assign(:presence_token, presence_token)
-      |> assign(:listener_count, listener_count)
+      |> assign(:listener_count, map_size(presences))
+      |> assign(:is_leader, leader?(presences, presence_token))
       |> assign(:is_host, is_host)
       |> assign(:room, room)
       |> assign(:share_url, BeamjamWeb.Endpoint.url() <> ~p"/rooms/#{room.slug}")
@@ -165,6 +167,7 @@ defmodule BeamjamWeb.RoomLive.Show do
       |> stream(:queue, playlist)
       |> stream(:search_results, [])
       |> assign(:current_song, current_song)
+      |> assign(:current_position, current_song && Rooms.playback_position(room, current_song))
       |> assign(:playlist_empty, playlist == [])
       |> assign(:player_song_id, current_song && current_song.id)
 
@@ -315,6 +318,21 @@ defmodule BeamjamWeb.RoomLive.Show do
     end
   end
 
+  def handle_event("toggle_loop", _params, socket) do
+    if can_queue?(socket) do
+      case Rooms.set_loop_song(socket.assigns.room, not socket.assigns.room.loop_song) do
+        {:ok, room} ->
+          Rooms.broadcast_room(room, :settings)
+          {:noreply, assign(socket, :room, merge_settings(socket.assigns.room, room))}
+
+        {:error, _changeset} ->
+          {:noreply, socket}
+      end
+    else
+      deny_queue_change(socket)
+    end
+  end
+
   def handle_event("toggle_dj_mode", _params, socket) do
     if socket.assigns.is_host do
       case Rooms.set_dj_mode(socket.assigns.room, not socket.assigns.room.dj_mode) do
@@ -390,7 +408,23 @@ defmodule BeamjamWeb.RoomLive.Show do
 
   def handle_event("playback_position", %{"song_id" => song_id, "seconds" => seconds}, socket)
       when is_number(seconds) do
-    _ = Rooms.save_song_position(socket.assigns.room, song_id, trunc(seconds))
+    # Only the leader persists the position: a lagging viewer would otherwise
+    # overwrite it with its own, behind, timestamp.
+    if socket.assigns.is_leader do
+      _ = Rooms.save_song_position(socket.assigns.room, song_id, trunc(seconds))
+    end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("playback_tick", %{"song_id" => song_id, "seconds" => seconds}, socket)
+      when is_number(seconds) do
+    current = socket.assigns.current_song
+
+    if socket.assigns.is_leader && current && to_string(current.id) == to_string(song_id) do
+      Rooms.broadcast_playback_tick(socket.assigns.room, current.id, trunc(seconds))
+    end
+
     {:noreply, socket}
   end
 
@@ -414,6 +448,23 @@ defmodule BeamjamWeb.RoomLive.Show do
   end
 
   @impl true
+  def handle_info({:playback_tick, song_id, seconds}, socket) do
+    current = socket.assigns.current_song
+
+    socket =
+      if current && to_string(current.id) == to_string(song_id) do
+        push_event(socket, "player:sync", %{
+          song_id: current.id,
+          position: seconds,
+          playing: socket.assigns.room.is_playing
+        })
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
   def handle_info({:queue_updated, _room}, socket) do
     {:noreply, refresh_room(socket)}
   end
@@ -472,6 +523,7 @@ defmodule BeamjamWeb.RoomLive.Show do
       current
       | shuffle: updated.shuffle,
         discover: updated.discover,
+        loop_song: updated.loop_song,
         dj_mode: updated.dj_mode
     }
   end
@@ -532,6 +584,7 @@ defmodule BeamjamWeb.RoomLive.Show do
     |> assign(:room, room)
     |> stream(:queue, playlist, reset: true)
     |> assign(:current_song, current_song)
+    |> assign(:current_position, current_song && Rooms.playback_position(room, current_song))
     |> assign(:playlist_empty, playlist == [])
     |> maybe_push_player_load(current_song)
   end
@@ -555,7 +608,7 @@ defmodule BeamjamWeb.RoomLive.Show do
       |> push_event("player:load", %{
         song_id: song.id,
         video_id: song.youtube_id,
-        position: song.playback_seconds,
+        position: Rooms.playback_position(socket.assigns.room, song),
         playing: socket.assigns.room.is_playing
       })
     end
@@ -582,21 +635,25 @@ defmodule BeamjamWeb.RoomLive.Show do
 
     {:ok, _} =
       Presence.track(self(), topic, token, %{
-        joined_at: System.system_time(:millisecond),
+        # Monotonic, so two viewers joining in the same millisecond still
+        # have a strict order: the first one stays the leader.
+        joined_at: System.unique_integer([:monotonic, :positive]),
         email: user && user.email
       })
 
-    topic |> Presence.list() |> map_size()
+    Presence.list(topic)
   end
 
   defp push_listeners(socket) do
     presences = Presence.list(Presence.room_topic(socket.assigns.room.id))
+    leader = leader?(presences, socket.assigns.presence_token)
 
     socket
     |> assign(:listener_count, map_size(presences))
+    |> assign(:is_leader, leader)
     |> push_event("listeners", %{
       count: map_size(presences),
-      leader: leader?(presences, socket.assigns.presence_token)
+      leader: leader
     })
   end
 

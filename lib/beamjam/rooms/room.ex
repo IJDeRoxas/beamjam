@@ -15,6 +15,7 @@ defmodule Beamjam.Rooms.Room do
     field :is_playing, :boolean, default: false
     field :shuffle, :boolean, default: false
     field :discover, :boolean, default: false
+    field :loop_song, :boolean, default: false
     field :discover_session, :integer, default: 0
     field :dj_mode, :boolean, default: false
     field :current_song_id, :integer
@@ -44,7 +45,7 @@ defmodule Beamjam.Rooms.Room do
   """
   def playback_changeset(room, attrs) do
     room
-    |> cast(attrs, [:is_playing, :shuffle, :discover, :dj_mode, :current_song_id])
+    |> cast(attrs, [:is_playing, :shuffle, :discover, :loop_song, :dj_mode, :current_song_id])
     |> validate_required([:is_playing])
   end
 end

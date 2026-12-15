@@ -214,6 +214,9 @@ defmodule Beamjam.Rooms do
       expected_song_id && to_string(current.id) != to_string(expected_song_id) ->
         {:error, :stale}
 
+      room.loop_song ->
+        replay_song(room, current)
+
       true ->
         case pop_forward(room, room.forward_history) do
           {song, forward} ->
@@ -226,6 +229,19 @@ defmodule Beamjam.Rooms do
             end
         end
     end
+  end
+
+  # Repeat one: the song that ended starts over instead of advancing.
+  defp replay_song(%Room{} = room, %RoomSong{} = song) do
+    Repo.transaction(fn ->
+      {:ok, song} =
+        song
+        |> Ecto.Changeset.change(played_at: nil, playback_seconds: 0)
+        |> Repo.update()
+
+      {:ok, _room} = update_room(room, current_song_id: song.id)
+      song
+    end)
   end
 
   @doc """
@@ -644,10 +660,31 @@ defmodule Beamjam.Rooms do
     with {id, ""} <- Integer.parse(to_string(song_id)),
          %RoomSong{} = song <- Repo.get_by(RoomSong, id: id, room_id: room.id) do
       song
-      |> Ecto.Changeset.change(playback_seconds: seconds)
+      |> Ecto.Changeset.change(playback_seconds: seconds, position_updated_at: utc_now())
       |> Repo.update()
     else
       _ -> {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Estimates the current playback position (in seconds) of a song.
+
+  While the room is playing, the last stored position is projected forward
+  from the moment it was saved, so a listener joining mid-song starts where
+  the room is now instead of where it was up to a few seconds ago.
+  """
+  def playback_position(%Room{} = room, %RoomSong{} = song) do
+    if room.is_playing do
+      elapsed =
+        case song.position_updated_at do
+          nil -> 0
+          saved_at -> max(DateTime.diff(utc_now(), saved_at), 0)
+        end
+
+      song.playback_seconds + elapsed
+    else
+      song.playback_seconds
     end
   end
 
@@ -870,6 +907,15 @@ defmodule Beamjam.Rooms do
   end
 
   @doc """
+  Stores whether the room repeats the current song when it ends.
+  """
+  def set_loop_song(%Room{} = room, value) when is_boolean(value) do
+    room
+    |> Room.playback_changeset(%{loop_song: value})
+    |> Repo.update()
+  end
+
+  @doc """
   Stores whether the room is in DJ mode, where only the host can change the
   queue or add songs.
   """
@@ -897,6 +943,18 @@ defmodule Beamjam.Rooms do
   """
   def broadcast_room(%Room{} = room, event) when is_atom(event) do
     Phoenix.PubSub.broadcast(Beamjam.PubSub, room_topic(room), {event, room})
+  end
+
+  @doc """
+  Broadcasts the position of a playing song so every listener can correct
+  their player when it drifts.
+  """
+  def broadcast_playback_tick(%Room{} = room, song_id, seconds) do
+    Phoenix.PubSub.broadcast(
+      Beamjam.PubSub,
+      room_topic(room),
+      {:playback_tick, song_id, seconds}
+    )
   end
 
   defp room_topic(%Room{} = room), do: "room:#{room.id}"
