@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Gigalixir static build hook: build the esbuild/tailwind bundles and digest them.
+set -e
+
+cd "$phoenix_dir"
+mix assets.deploy
