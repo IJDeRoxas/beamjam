@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" role="img" aria-label="Beamjam">
+  <defs>
+    <linearGradient id="beamjam-icon" x1="4" y1="36" x2="36" y2="4" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4f46e5" />
+      <stop offset="0.55" stop-color="#818cf8" />
+      <stop offset="1" stop-color="#06b6d4" />
+    </linearGradient>
+  </defs>
+  <rect width="40" height="40" rx="12" fill="url(#beamjam-icon)" />
+  <g fill="#0b0e1a">
+    <rect x="9.5" y="19" width="3.5" height="10" rx="1.75" />
+    <rect x="15.5" y="13" width="3.5" height="16" rx="1.75" />
+    <rect x="21.5" y="8" width="3.5" height="21" rx="1.75" />
+    <rect x="27.5" y="16" width="3.5" height="13" rx="1.75" />
+  </g>
+</svg>
