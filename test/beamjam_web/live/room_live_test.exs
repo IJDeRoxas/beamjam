@@ -94,6 +94,7 @@ defmodule BeamjamWeb.RoomLiveTest do
       assert html =~ room.name
       assert html =~ "Search songs"
       assert html =~ "Nothing queued yet"
+      refute html =~ "youtube-shield"
     end
 
     test "owner sees the edit link", %{conn: conn, room: room} do
@@ -125,6 +126,7 @@ defmodule BeamjamWeb.RoomLiveTest do
 
       assert has_element?(show_live, "#dj-mode-button[aria-pressed='true']")
       assert has_element?(show_live, "#dj-mode-badge")
+      refute has_element?(show_live, "#youtube-shield")
       assert Rooms.get_room_by_slug!(room.slug).dj_mode
     end
 
@@ -137,6 +139,7 @@ defmodule BeamjamWeb.RoomLiveTest do
       refute has_element?(show_live, "#dj-mode-badge")
       assert has_element?(show_live, "#search-panel-locked")
       refute has_element?(show_live, "#search-panel")
+      assert has_element?(show_live, "#youtube-shield")
 
       show_live
       |> render_hook("add_song", %{"youtube_id" => "new-vid", "title" => "New song"})

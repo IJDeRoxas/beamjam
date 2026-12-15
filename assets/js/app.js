@@ -77,6 +77,34 @@ topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
 window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
 window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
 
+// Flash toasts on regular (non-LiveView) pages have no hook to dismiss them,
+// so fade them out here. Inside LiveViews the .FlashAutoHide hook handles it
+// and also clears the server-side flash.
+const autoHideFlashes = () => {
+  document.querySelectorAll("[role='alert']:not([phx-hook])").forEach(el => {
+    let timer
+
+    const hide = () => {
+      el.classList.add("opacity-0", "transition-opacity", "duration-300")
+      setTimeout(() => el.remove(), 300)
+    }
+    const start = () => {
+      clearTimeout(timer)
+      timer = setTimeout(hide, 5000)
+    }
+
+    el.addEventListener("mouseenter", () => clearTimeout(timer))
+    el.addEventListener("mouseleave", start)
+    start()
+  })
+}
+
+if (document.readyState === "loading") {
+  window.addEventListener("DOMContentLoaded", autoHideFlashes)
+} else {
+  autoHideFlashes()
+}
+
 // connect if there are any LiveViews on the page
 liveSocket.connect()
 

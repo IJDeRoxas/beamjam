@@ -28,18 +28,33 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
           end}
         </p>
 
-        <div
-          id="youtube-player"
-          class="my-auto aspect-video w-full"
-          phx-hook=".YouTubePlayer"
-          phx-update="ignore"
-          data-video-id={@current_song && @current_song.youtube_id}
-          data-song-id={@current_song && @current_song.id}
-          data-position={if @current_song, do: @current_song.playback_seconds, else: 0}
-          data-playing={to_string(@room.is_playing)}
-          data-position-url={~p"/rooms/#{@room.slug}/position"}
-          data-presence-token={@presence_token}
-        >
+        <div class="relative my-auto w-full">
+          <div
+            id="youtube-player"
+            class="aspect-video w-full"
+            phx-hook=".YouTubePlayer"
+            phx-update="ignore"
+            data-video-id={@current_song && @current_song.youtube_id}
+            data-song-id={@current_song && @current_song.id}
+            data-position={if @current_song, do: @current_song.playback_seconds, else: 0}
+            data-playing={to_string(@room.is_playing)}
+            data-position-url={~p"/rooms/#{@room.slug}/position"}
+            data-presence-token={@presence_token}
+          >
+          </div>
+
+          <%!-- DJ mode: visitors can watch but not pause, seek or press the
+          YouTube controls. The server also rejects their playback events. --%>
+          <div
+            :if={not @can_queue}
+            id="youtube-shield"
+            class="group absolute inset-0 z-10 flex cursor-not-allowed items-center justify-center rounded-lg"
+            title="DJ mode is on: only the host controls playback"
+          >
+            <span class="pointer-events-none flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-xs font-medium text-white opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+              <.icon name="hero-lock-closed" class="size-3.5" /> Host controls playback
+            </span>
+          </div>
         </div>
 
         <script :type={Phoenix.LiveView.ColocatedHook} name=".YouTubePlayer">
@@ -167,6 +182,9 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               iframe.id = "youtube-iframe"
               iframe.className = "h-full w-full rounded-lg"
               iframe.title = "YouTube player"
+              // Keep the iframe out of the tab order: visitors in DJ mode must
+              // not reach YouTube's own keyboard shortcuts.
+              iframe.tabIndex = -1
               iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               iframe.allowFullscreen = true
               // Use the real page origin (LAN IP, localhost, production host),

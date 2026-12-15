@@ -50,6 +50,7 @@ defmodule BeamjamWeb.CoreComponents do
   attr :flash, :map, default: %{}, doc: "the map of flash messages to display"
   attr :title, :string, default: nil
   attr :kind, :atom, values: [:info, :error], doc: "used for styling and flash lookup"
+  attr :auto_hide, :boolean, default: true, doc: "whether the flash dismisses itself after a timeout"
   attr :rest, :global, doc: "the arbitrary HTML attributes to add to the flash container"
 
   slot :inner_block, doc: "the optional inner block that renders the flash message"
@@ -61,6 +62,7 @@ defmodule BeamjamWeb.CoreComponents do
     <div
       :if={msg = render_slot(@inner_block) || Phoenix.Flash.get(@flash, @kind)}
       id={@id}
+      phx-hook={@auto_hide && ".FlashAutoHide"}
       phx-click={JS.push("lv:clear-flash", value: %{key: @kind}) |> hide("##{@id}")}
       role="alert"
       class="toast toast-top toast-end z-50"
@@ -87,6 +89,42 @@ defmodule BeamjamWeb.CoreComponents do
         </button>
       </div>
     </div>
+
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".FlashAutoHide">
+      export default {
+        mounted() {
+          this.delay = 5000
+          this.schedule()
+
+          this.onMouseEnter = () => this.cancel()
+          this.onMouseLeave = () => this.schedule()
+          this.el.addEventListener("mouseenter", this.onMouseEnter)
+          this.el.addEventListener("mouseleave", this.onMouseLeave)
+        },
+
+        updated() {
+          // Only restart on a new message, not on unrelated re-renders.
+          if (this.el.textContent !== this.message) this.schedule()
+        },
+
+        destroyed() {
+          this.cancel()
+          this.el.removeEventListener("mouseenter", this.onMouseEnter)
+          this.el.removeEventListener("mouseleave", this.onMouseLeave)
+        },
+
+        schedule() {
+          this.cancel()
+          this.message = this.el.textContent
+          this.timer = setTimeout(() => this.el.click(), this.delay)
+        },
+
+        cancel() {
+          if (this.timer) clearTimeout(this.timer)
+          this.timer = null
+        },
+      }
+    </script>
     """
   end
 

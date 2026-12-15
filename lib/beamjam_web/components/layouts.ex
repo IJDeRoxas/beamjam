@@ -227,6 +227,7 @@ defmodule BeamjamWeb.Layouts do
         id="client-error"
         kind={:error}
         title={gettext("We can't find the internet")}
+        auto_hide={false}
         phx-disconnected={
           show(".phx-client-error #client-error")
           |> JS.remove_attribute("hidden", to: ".phx-client-error #client-error")
@@ -242,6 +243,7 @@ defmodule BeamjamWeb.Layouts do
         id="server-error"
         kind={:error}
         title={gettext("Something went wrong!")}
+        auto_hide={false}
         phx-disconnected={
           show(".phx-server-error #server-error")
           |> JS.remove_attribute("hidden", to: ".phx-server-error #server-error")
