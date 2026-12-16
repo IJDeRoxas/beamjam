@@ -7,7 +7,8 @@ To start your Phoenix server:
 
 Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 
-Ready to run in production? Please [check our deployment guides](https://phoenix.hexdocs.pm/deployment.html).
+Ready to run in production? See [deploy.md](deploy.md) for the Gigalixir setup,
+configuration and deploy workflow.
 
 ## Learn more
 
