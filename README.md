@@ -37,7 +37,9 @@ mix setup
 mix phx.server
 ```
 
-Visit [localhost:4000](http://localhost:4000).
+Visit [localhost:4001](http://localhost:4001) (or the LAN address printed
+when the server boots - it binds all interfaces). Set `PORT` to use a
+different port.
 
 Optional integrations:
 
