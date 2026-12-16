@@ -428,6 +428,27 @@ defmodule BeamjamWeb.RoomLive.Show do
     {:noreply, socket}
   end
 
+  # Manual resync from the host settings: jump every listener to the room's
+  # canonical timestamp. The position is projected from the last saved one,
+  # so it stays accurate while the room is playing, and is persisted again to
+  # anchor later joins.
+  def handle_event("sync_players", _params, socket) do
+    with true <- socket.assigns.is_host,
+         %{} = song <- socket.assigns.current_song do
+      position = Rooms.playback_position(socket.assigns.room, song)
+      _ = Rooms.save_song_position(socket.assigns.room, song.id, trunc(position))
+
+      Rooms.broadcast_playback_resync(
+        socket.assigns.room,
+        song.id,
+        position,
+        socket.assigns.room.is_playing
+      )
+    end
+
+    {:noreply, socket}
+  end
+
   def handle_event("playback", %{"playing" => playing}, socket) do
     if can_queue?(socket) do
       case Rooms.set_playing(socket.assigns.room, playing) do
@@ -457,6 +478,23 @@ defmodule BeamjamWeb.RoomLive.Show do
           song_id: current.id,
           position: seconds,
           playing: socket.assigns.room.is_playing
+        })
+      else
+        socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:playback_resync, song_id, seconds, playing}, socket) do
+    current = socket.assigns.current_song
+
+    socket =
+      if current && to_string(current.id) == to_string(song_id) do
+        push_event(socket, "player:resync", %{
+          song_id: current.id,
+          position: seconds,
+          playing: playing
         })
       else
         socket

@@ -957,5 +957,17 @@ defmodule Beamjam.Rooms do
     )
   end
 
+  @doc """
+  Broadcasts a forced resync so every listener's player jumps to the exact
+  same timestamp of the song, whether it is playing or paused.
+  """
+  def broadcast_playback_resync(%Room{} = room, song_id, seconds, playing) do
+    Phoenix.PubSub.broadcast(
+      Beamjam.PubSub,
+      room_topic(room),
+      {:playback_resync, song_id, seconds, playing}
+    )
+  end
+
   defp room_topic(%Room{} = room), do: "room:#{room.id}"
 end

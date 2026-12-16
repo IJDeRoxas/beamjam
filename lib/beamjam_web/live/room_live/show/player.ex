@@ -119,6 +119,10 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               this.hasPlayed = false
               this.syncPosition = null
               this.syncAt = 0
+              this.pendingResync = null
+              this.targetVolume = 100
+              this.fadeTimer = null
+              this.pendingFadeDone = null
 
               this.setupBlinds()
               this.setupAutoplay()
@@ -141,6 +145,7 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
                 this.savePosition()
                 this.lastSaved = null
                 this.songId = song_id
+                this.hasPlayed = false
                 this.setSyncPoint(position || 0)
 
                 if (this.player) {
@@ -184,6 +189,25 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
                 if (this.songId == null || String(song_id) !== String(this.songId)) return
                 this.setSyncPoint(position)
                 this.checkDrift()
+              })
+
+              // Manual resync from the Sync button: jump this player to the
+              // room's timestamp, whether the song is playing or paused.
+              this.handleEvent("player:resync", ({song_id, position, playing}) => {
+                if (this.songId == null || String(song_id) !== String(this.songId)) return
+
+                const target = position || 0
+                this.pendingPlaying = playing
+                this.trackPlaying(target, playing)
+                this.setSyncPoint(target)
+                this.lastSaved = null
+
+                if (!this.player || !this.ready) {
+                  this.pendingResync = {position: target, playing}
+                  return
+                }
+
+                this.seekTo(target, playing)
               })
 
               // The server tells us how many listeners are in the room and
@@ -285,6 +309,13 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
                         if (startAt > 0) this.player.seekTo(startAt, true)
                         if (this.pendingPlaying) this.requestPlay()
                       }
+
+                      // A resync arrived while the player was still booting.
+                      if (this.pendingResync) {
+                        const {position, playing} = this.pendingResync
+                        this.pendingResync = null
+                        this.seekTo(position, playing)
+                      }
                     },
                     onStateChange: (event) => this.onStateChange(event)
                   }
@@ -348,12 +379,95 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               if (!this.player || !this.ready) return
               this.remote = true
               if (playing) {
+                this.playWithFade()
+              } else {
+                this.pauseWithFade()
+                this.hideAutoplayPrompt()
+              }
+              setTimeout(() => { this.remote = false }, 800)
+            },
+
+            // Fades the soundtrack in when a song starts (or a listener
+            // enters the room) and out before pausing, so playback never
+            // starts or stops with a hard cut.
+            playWithFade() {
+              if (!this.player || !this.player.setVolume) {
                 this.player.playVideo()
+                return
+              }
+
+              const state = this.player.getPlayerState()
+              // `hasPlayed` keeps a fresh tune-in (or a brand new song) fading
+              // in even if a seek already put the player in BUFFERING.
+              const alreadyPlaying =
+                this.hasPlayed &&
+                (state === window.YT.PlayerState.PLAYING ||
+                  state === window.YT.PlayerState.BUFFERING)
+
+              if (!alreadyPlaying) this.player.setVolume(0)
+              this.player.playVideo()
+              this.fadeTo(this.targetVolume, 600)
+            },
+
+            pauseWithFade() {
+              if (!this.player || !this.player.setVolume) {
+                this.player.pauseVideo()
+                return
+              }
+
+              const state = this.player.getPlayerState()
+              if (state !== window.YT.PlayerState.PLAYING && state !== window.YT.PlayerState.BUFFERING) {
+                this.player.pauseVideo()
+                return
+              }
+
+              this.targetVolume = this.player.getVolume() || 100
+              this.fadeTo(0, 400, () => {
+                if (this.player && this.player.pauseVideo) this.player.pauseVideo()
+              })
+            },
+
+            fadeTo(target, duration = 500, done) {
+              if (!this.player || !this.player.setVolume) {
+                if (done) done()
+                return
+              }
+
+              if (this.fadeTimer) clearInterval(this.fadeTimer)
+              this.pendingFadeDone = done || null
+
+              const start = this.player.getVolume()
+              const startedAt = Date.now()
+
+              this.fadeTimer = setInterval(() => {
+                const t = Math.min((Date.now() - startedAt) / duration, 1)
+                // Smooth ease-in-out instead of a linear ramp.
+                const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
+                this.player.setVolume(Math.round(start + (target - start) * eased))
+
+                if (t >= 1) {
+                  clearInterval(this.fadeTimer)
+                  this.fadeTimer = null
+                  const finished = this.pendingFadeDone
+                  this.pendingFadeDone = null
+                  if (finished) finished()
+                }
+              }, 30)
+            },
+
+            // Hard seek used by the Sync button: both the timestamp and the
+            // play/pause state are forced from the room's canonical position.
+            seekTo(position, playing) {
+              this.remote = true
+              this.player.seekTo(position, true)
+              setTimeout(() => { this.remote = false }, 800)
+
+              if (playing) {
+                this.requestPlay()
               } else {
                 this.player.pauseVideo()
                 this.hideAutoplayPrompt()
               }
-              setTimeout(() => { this.remote = false }, 800)
             },
 
             // Plays the video; if the browser blocked autoplay, shows the
@@ -546,6 +660,7 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               clearInterval(this.saveTimer)
               clearInterval(this.tickTimer)
               clearInterval(this.syncTimer)
+              clearInterval(this.fadeTimer)
               clearTimeout(this.autoplayCheck)
               window.removeEventListener("keydown", this.onKeydown)
               document.removeEventListener("click", this.onGesture)
@@ -676,6 +791,17 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
             class={control_class(@room.dj_mode)}
           >
             <.icon name="hero-musical-note" class="size-4" /> DJ mode
+          </button>
+
+          <button
+            id="sync-button"
+            type="button"
+            phx-click="sync_players"
+            disabled={@playlist_empty}
+            title="Jump everyone to the same timestamp"
+            class={control_class(false)}
+          >
+            <.icon name="hero-arrow-path-rounded-square" class="size-4" /> Sync
           </button>
         </div>
       </div>

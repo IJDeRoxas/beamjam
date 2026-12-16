@@ -120,10 +120,12 @@ defmodule BeamjamWeb.RoomLiveTest do
       {:ok, show_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
       assert has_element?(show_live, "#host-settings")
       assert has_element?(show_live, "#dj-mode-button[aria-pressed='false']")
+      assert has_element?(show_live, "#sync-button")
 
       {:ok, guest_live, _html} = live(build_conn(), ~p"/rooms/#{room.slug}")
       refute has_element?(guest_live, "#host-settings")
       refute has_element?(guest_live, "#dj-mode-button")
+      refute has_element?(guest_live, "#sync-button")
     end
 
     test "the host toggles DJ mode", %{conn: conn, room: room} do
@@ -357,6 +359,40 @@ defmodule BeamjamWeb.RoomLiveTest do
       |> render_hook("playback_tick", %{"song_id" => song.id, "seconds" => 5})
 
       refute_push_event(visitor_live, "player:sync", %{})
+    end
+
+    test "the sync button jumps every listener to the same timestamp", %{
+      conn: conn,
+      room: room
+    } do
+      song = room_song_fixture(room)
+      {:ok, _song} = Rooms.save_song_position(room, song.id, 42)
+      song_id = song.id
+
+      {:ok, leader_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+      {:ok, visitor_live, _html} = live(conn, ~p"/rooms/#{room.slug}")
+
+      leader_live |> element("#sync-button") |> render_click()
+
+      assert_push_event(visitor_live, "player:resync", %{
+        song_id: ^song_id,
+        position: 42,
+        playing: false
+      })
+
+      # The clicker is resynced too, not just the other listeners.
+      assert_push_event(leader_live, "player:resync", %{song_id: ^song_id, position: 42})
+    end
+
+    test "guests cannot resync the room", %{room: room} do
+      song = room_song_fixture(room)
+      {:ok, _song} = Rooms.save_song_position(room, song.id, 42)
+
+      {:ok, guest_live, _html} = live(build_conn(), ~p"/rooms/#{room.slug}")
+
+      guest_live |> render_hook("sync_players", %{})
+
+      refute_push_event(guest_live, "player:resync", %{})
     end
 
     test "tracks listeners and elects the first one as leader", %{conn: conn, room: room} do
