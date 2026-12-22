@@ -49,54 +49,58 @@ defmodule BeamjamWeb.RoomLive.Show.Queue do
           id={dom_id}
           data-song-id={song.id}
           data-current={song.id == (@current_song && @current_song.id)}
-          class={[
-            "flex items-center gap-3 py-2 text-sm transition",
-            song.id == (@current_song && @current_song.id) &&
-              "rounded-lg bg-brand/10 px-2 ring-1 ring-brand/30 ring-inset"
-          ]}
+          class="flex items-center gap-3 py-2 text-sm"
         >
           <%!-- CSS counter numbers the stream items 1..N, regardless of stored position --%>
-          <span class="w-6 text-right text-xs text-zinc-500 [counter-increment:queue] before:content-[counter(queue)]"></span>
-          <button
-            :if={@can_queue}
-            type="button"
-            class="drag-handle shrink-0 cursor-grab text-zinc-500 transition hover:text-zinc-300 active:cursor-grabbing"
-            aria-label="Drag to reorder"
-          >
-            <.icon name="hero-bars-3" class="size-4" />
-          </button>
-          <button
-            type="button"
-            id={"play-song-#{song.id}"}
-            phx-click="play_song"
-            phx-value-song_id={song.id}
-            disabled={not @can_queue}
-            title={if @can_queue, do: "Play this song"}
-            class="min-w-0 flex-1 truncate text-left transition hover:text-brand disabled:cursor-default disabled:hover:text-inherit"
-          >
-            {song.title}
-          </button>
-          <span
-            :if={song.id == (@current_song && @current_song.id)}
-            class="flex h-4 shrink-0 items-end gap-0.5"
-            aria-label="Now playing"
-          >
-            <span class="h-2 w-0.5 origin-bottom animate-eq rounded-full bg-brand"></span>
-            <span class="h-4 w-0.5 origin-bottom animate-eq rounded-full bg-brand [animation-delay:150ms]"></span>
-            <span class="h-3 w-0.5 origin-bottom animate-eq rounded-full bg-brand [animation-delay:300ms]"></span>
-          </span>
-          <button
-            :if={@can_queue}
-            type="button"
-            id={"remove-song-#{song.id}"}
-            phx-click="remove_song"
-            phx-value-song_id={song.id}
-            aria-label="Remove song"
-            title="Remove from queue"
-            class="inline-flex shrink-0 items-center justify-center rounded-lg p-1 text-zinc-500 transition hover:bg-zinc-200 hover:text-zinc-700 dark:hover:bg-zinc-700 dark:hover:text-zinc-200"
-          >
-            <.icon name="hero-x-mark" class="cursor-pointer" />
-          </button>
+          <span class="w-6 shrink-0 text-right text-xs text-zinc-500 [counter-increment:queue] before:content-[counter(queue)]"></span>
+
+          <%!-- The active highlight wraps the song, not the number. --%>
+          <div class={[
+            "flex min-w-0 flex-1 items-center gap-3 rounded-lg transition",
+            song.id == (@current_song && @current_song.id) &&
+              "bg-brand/10 px-2 ring-1 ring-brand/30 ring-inset"
+          ]}>
+            <button
+              :if={@can_queue}
+              type="button"
+              class="drag-handle shrink-0 cursor-grab text-zinc-500 transition hover:text-zinc-300 active:cursor-grabbing"
+              aria-label="Drag to reorder"
+            >
+              <.icon name="hero-bars-3" class="size-4" />
+            </button>
+            <button
+              type="button"
+              id={"play-song-#{song.id}"}
+              phx-click="play_song"
+              phx-value-song_id={song.id}
+              disabled={not @can_queue}
+              title={if @can_queue, do: "Play this song"}
+              class="min-w-0 flex-1 truncate text-left transition hover:text-brand disabled:cursor-default disabled:hover:text-inherit"
+            >
+              {song.title}
+            </button>
+            <span
+              :if={song.id == (@current_song && @current_song.id)}
+              class="flex h-4 shrink-0 items-end gap-0.5"
+              aria-label="Now playing"
+            >
+              <span class="h-2 w-0.5 origin-bottom animate-eq rounded-full bg-brand"></span>
+              <span class="h-4 w-0.5 origin-bottom animate-eq rounded-full bg-brand [animation-delay:150ms]"></span>
+              <span class="h-3 w-0.5 origin-bottom animate-eq rounded-full bg-brand [animation-delay:300ms]"></span>
+            </span>
+            <button
+              :if={@can_queue}
+              type="button"
+              id={"remove-song-#{song.id}"}
+              phx-click="remove_song"
+              phx-value-song_id={song.id}
+              aria-label="Remove song"
+              title="Remove from queue"
+              class="inline-flex shrink-0 items-center justify-center rounded-lg p-1 text-zinc-500 transition hover:bg-zinc-200 hover:text-zinc-700 dark:hover:bg-zinc-700 dark:hover:text-zinc-200"
+            >
+              <.icon name="hero-x-mark" class="cursor-pointer" />
+            </button>
+          </div>
         </li>
       </ol>
     </section>
