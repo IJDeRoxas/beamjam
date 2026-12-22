@@ -234,10 +234,7 @@ defmodule Beamjam.Rooms do
   # Repeat one: the song that ended starts over instead of advancing.
   defp replay_song(%Room{} = room, %RoomSong{} = song) do
     Repo.transaction(fn ->
-      {:ok, song} =
-        song
-        |> Ecto.Changeset.change(played_at: nil, playback_seconds: 0)
-        |> Repo.update()
+      {:ok, song} = restart_playback(song)
 
       {:ok, _room} = update_room(room, current_song_id: song.id)
       song
@@ -297,10 +294,7 @@ defmodule Beamjam.Rooms do
             {:ok, _} = current |> Ecto.Changeset.change(played_at: nil) |> Repo.update()
           end
 
-          {:ok, _} =
-            song
-            |> Ecto.Changeset.change(played_at: nil, playback_seconds: 0)
-            |> Repo.update()
+          {:ok, _} = restart_playback(song)
 
           {:ok, _room} =
             update_room(room,
@@ -368,10 +362,7 @@ defmodule Beamjam.Rooms do
         with {:ok, _room} <- set_playing(room, true), do: {:ok, song}
       else
         Repo.transaction(fn ->
-          {:ok, _song} =
-            song
-            |> Ecto.Changeset.change(played_at: nil, playback_seconds: 0)
-            |> Repo.update()
+          {:ok, _song} = restart_playback(song)
 
           {:ok, _room} =
             update_room(room,
@@ -464,8 +455,7 @@ defmodule Beamjam.Rooms do
     Repo.transaction(fn ->
       {:ok, _} = current |> Ecto.Changeset.change(played_at: utc_now()) |> Repo.update()
 
-      {:ok, _} =
-        next |> Ecto.Changeset.change(played_at: nil, playback_seconds: 0) |> Repo.update()
+      {:ok, _} = restart_playback(next)
 
       {:ok, _room} =
         update_room(room,
@@ -486,10 +476,7 @@ defmodule Beamjam.Rooms do
         {:ok, _} = current |> Ecto.Changeset.change(played_at: utc_now()) |> Repo.update()
       end
 
-      {:ok, _} =
-        song
-        |> Ecto.Changeset.change(played_at: nil, playback_seconds: 0)
-        |> Repo.update()
+      {:ok, _} = restart_playback(song)
 
       {:ok, _room} =
         update_room(room,
@@ -513,7 +500,9 @@ defmodule Beamjam.Rooms do
       songs ->
         Repo.transaction(fn ->
           from(s in RoomSong, where: s.room_id == ^room.id and not s.discovered)
-          |> Repo.update_all(set: [played_at: nil, playback_seconds: 0])
+          |> Repo.update_all(
+            set: [played_at: nil, playback_seconds: 0, position_updated_at: utc_now()]
+          )
 
           song = if room.shuffle, do: Enum.random(songs), else: hd(songs)
 
@@ -561,6 +550,20 @@ defmodule Beamjam.Rooms do
     {:error, :end_of_playlist}
   end
 
+  # Restarts a song from the beginning: the stored position is reset and its
+  # timestamp re-anchored. Without the fresh anchor `playback_position/2`
+  # would project forward from a stale timestamp and jump the player far into
+  # the song the moment it restarts.
+  defp restart_playback(%RoomSong{} = song) do
+    song
+    |> Ecto.Changeset.change(
+      played_at: nil,
+      playback_seconds: 0,
+      position_updated_at: utc_now()
+    )
+    |> Repo.update()
+  end
+
   defp update_room(%Room{} = room, changes) do
     room
     |> Ecto.Changeset.change(changes)
@@ -600,10 +603,7 @@ defmodule Beamjam.Rooms do
   defp move_on(%Room{} = room, %RoomSong{} = removed) do
     case pick_next(room, removed) do
       %RoomSong{} = next ->
-        {:ok, _} =
-          next
-          |> Ecto.Changeset.change(played_at: nil, playback_seconds: 0)
-          |> Repo.update()
+        {:ok, _} = restart_playback(next)
 
         {:ok, _room} = update_room(room, current_song_id: next.id, forward_history: [])
         next

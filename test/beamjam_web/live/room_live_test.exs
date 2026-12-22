@@ -343,7 +343,7 @@ defmodule BeamjamWeb.RoomLiveTest do
       leader_live
       |> render_hook("playback_tick", %{"song_id" => song.id, "seconds" => 12.7})
 
-      assert_push_event(visitor_live, "player:sync", %{song_id: ^song_id, position: 12})
+      assert_push_event(visitor_live, "player:sync", %{song_id: ^song_id, position: 12.7})
     end
 
     test "ignores playback ticks from listeners that are not the leader", %{

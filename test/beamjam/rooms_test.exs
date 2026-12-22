@@ -183,6 +183,31 @@ defmodule Beamjam.RoomsTest do
       assert Rooms.current_song(room).playback_seconds == 0
     end
 
+    test "restarting a song re-anchors the projected position" do
+      room = room_fixture(user_scope_fixture())
+      song = room_song_fixture(room, %{title: "Only"})
+      {:ok, _room} = Rooms.set_playing(room, true)
+      {:ok, _} = Rooms.save_song_position(room, song.id, 42)
+
+      # Pretend the position was stored two minutes ago: the projection runs
+      # far ahead of the song.
+      Rooms.current_song(reload(room))
+      |> Ecto.Changeset.change(
+        position_updated_at:
+          DateTime.utc_now() |> DateTime.add(-120, :second) |> DateTime.truncate(:second)
+      )
+      |> Beamjam.Repo.update!()
+
+      assert Rooms.playback_position(reload(room), Rooms.current_song(reload(room))) >= 160
+
+      # Restarting (a one-song queue loops) resets the position and the
+      # anchor instead of inheriting the stale projection.
+      assert {:ok, _song} = Rooms.advance_queue(reload(room), song.id)
+      room = reload(room)
+      assert Rooms.current_song(room).playback_seconds == 0
+      assert Rooms.playback_position(room, Rooms.current_song(room)) in 0..1
+    end
+
     test "next_song/1 starts a new cycle when the playlist is exhausted" do
       room = room_fixture(user_scope_fixture())
 

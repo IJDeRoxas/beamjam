@@ -427,7 +427,8 @@ defmodule BeamjamWeb.RoomLive.Show do
     current = socket.assigns.current_song
 
     if socket.assigns.is_leader && current && to_string(current.id) == to_string(song_id) do
-      Rooms.broadcast_playback_tick(socket.assigns.room, current.id, trunc(seconds))
+      # Keep the fractional seconds: listeners use this as the sync reference.
+      Rooms.broadcast_playback_tick(socket.assigns.room, current.id, seconds)
     end
 
     {:noreply, socket}

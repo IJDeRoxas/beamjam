@@ -123,6 +123,9 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               this.targetVolume = 100
               this.fadeTimer = null
               this.pendingFadeDone = null
+              this.playbackRate = 1
+              this.alignOnPlay = false
+              this.songDuration = null
 
               this.setupBlinds()
               this.setupAutoplay()
@@ -137,6 +140,9 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
                   if (this.ready && this.player.getPlayerState() === window.YT.PlayerState.ENDED) {
                     this.player.seekTo(position || 0, true)
                     this.setSyncPoint(position || 0)
+                    this.alignOnPlay = playing
+                    this.songDuration = null
+                    this.resetRate()
                   }
                   this.applyPlayback(playing)
                   return
@@ -146,6 +152,9 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
                 this.lastSaved = null
                 this.songId = song_id
                 this.hasPlayed = false
+                this.alignOnPlay = playing
+                this.songDuration = null
+                this.resetRate()
                 this.setSyncPoint(position || 0)
 
                 if (this.player) {
@@ -176,9 +185,12 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               })
 
               this.handleEvent("player:apply", ({playing}) => {
+                // Only re-anchor the timeline when the state actually flips:
+                // a repeated "playing" event must not rewind the projection.
+                const changed = playing !== this.pendingPlaying
                 this.pendingPlaying = playing
                 this.setPlaying(playing)
-                this.adjustSyncPoint(playing)
+                if (changed) this.adjustSyncPoint(playing)
                 if (!playing) this.hideAutoplayPrompt()
                 if (this.ready) this.applyPlayback(playing)
               })
@@ -331,6 +343,23 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
                 this.hasPlayed = true
                 this.waitingForGesture = false
                 this.hideAutoplayPrompt()
+                this.trackDuration()
+
+                // First play after a load: join the room's timeline instead
+                // of whatever moment this client finished buffering.
+                const aligned = this.alignOnPlay
+                if (aligned) {
+                  this.alignOnPlay = false
+                  this.alignToSyncPoint()
+                }
+
+                // Give everyone an immediate reference instead of waiting for
+                // the next one-second tick. After a seek, wait for it to land
+                // so a stale timestamp is never broadcast.
+                if (this.isLeader && this.pendingPlaying) {
+                  if (aligned) setTimeout(() => this.pushTick(), 250)
+                  else this.pushTick()
+                }
               }
 
               if (!this.remote) {
@@ -381,6 +410,7 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
               if (playing) {
                 this.playWithFade()
               } else {
+                this.resetRate()
                 this.pauseWithFade()
                 this.hideAutoplayPrompt()
               }
@@ -459,6 +489,7 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
             // play/pause state are forced from the room's canonical position.
             seekTo(position, playing) {
               this.remote = true
+              this.resetRate()
               this.player.seekTo(position, true)
               setTimeout(() => { this.remote = false }, 800)
 
@@ -588,26 +619,103 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
             tick() {
               if (!this.isLeader || !this.pendingPlaying) return
               if (!this.player || !this.ready || !this.songId) return
-              if (!this.player.getCurrentTime) return
               if (this.player.getPlayerState() !== window.YT.PlayerState.PLAYING) return
 
+              this.pushTick()
+            },
+
+            pushTick() {
+              if (!this.songId || !this.player || !this.player.getCurrentTime) return
+              if (this.adPlaying()) return
+
+              // Fractional seconds: the server keeps the float so listeners
+              // have a precise reference.
               this.pushEvent("playback_tick", {
                 song_id: this.songId,
-                seconds: Math.floor(this.player.getCurrentTime())
+                seconds: this.player.getCurrentTime()
               })
             },
 
-            // Viewers seek to the expected position when they fall too far
-            // behind (slow start, buffering) or run too far ahead.
+            // Viewers correct themselves against the room's timeline: a small
+            // drift is fixed by nudging the playback rate, a large one by
+            // seeking. Seeks are audible, rate nudges are not.
             checkDrift() {
               if (this.isLeader || this.syncPosition == null) return
               if (!this.player || !this.ready) return
-              if (this.player.getPlayerState() !== window.YT.PlayerState.PLAYING) return
 
-              const expected = this.syncPosition + (Date.now() - this.syncAt) / 1000
+              if (
+                !this.pendingPlaying ||
+                this.adPlaying() ||
+                this.player.getPlayerState() !== window.YT.PlayerState.PLAYING
+              ) {
+                this.resetRate()
+                return
+              }
+
+              const expected = this.projectedPosition()
               const drift = this.player.getCurrentTime() - expected
+              const distance = Math.abs(drift)
 
-              if (Math.abs(drift) > 2) this.player.seekTo(expected, true)
+              if (distance > 0.5) {
+                this.resetRate()
+                this.player.seekTo(expected, true)
+              } else if (distance > 0.15) {
+                // Too far ahead: play 2% slower. Behind: 2% faster.
+                this.setRate(drift > 0 ? 0.98 : 1.02)
+              } else {
+                this.resetRate()
+              }
+            },
+
+            // Where the song should be right now, projected from the last
+            // reference point (the same math works for every client because
+            // it only uses local elapsed time).
+            projectedPosition() {
+              return Math.max(this.syncPosition + (Date.now() - this.syncAt) / 1000, 0)
+            },
+
+            // First play after a load: join the room's timeline instead of
+            // whatever moment this client finished buffering.
+            alignToSyncPoint() {
+              if (this.syncPosition == null) return
+              if (!this.player || !this.player.getCurrentTime) return
+              if (this.adPlaying()) return
+
+              const expected = this.projectedPosition()
+              if (Math.abs(this.player.getCurrentTime() - expected) > 0.25) {
+                this.player.seekTo(expected, true)
+              }
+            },
+
+            setRate(rate) {
+              if (this.playbackRate === rate) return
+              if (!this.player || !this.player.setPlaybackRate) return
+              this.playbackRate = rate
+              this.player.setPlaybackRate(rate)
+            },
+
+            resetRate() {
+              this.setRate(1)
+            },
+
+            // Ads run in the same player: their clock would poison the room's
+            // sync reference. The song's duration is the anchor: a much
+            // shorter clip means an ad is playing.
+            trackDuration() {
+              if (!this.player || !this.player.getDuration) return
+              const duration = this.player.getDuration()
+              if (!duration) return
+
+              if (this.songDuration == null || duration > this.songDuration + 2) {
+                this.songDuration = duration
+              }
+            },
+
+            adPlaying() {
+              if (this.songDuration == null) return false
+              if (!this.player || !this.player.getDuration) return false
+              const duration = this.player.getDuration()
+              return duration > 0 && duration < this.songDuration - 2
             },
 
             // Blinds are a per-viewer preference: the slats cover the video
