@@ -132,7 +132,7 @@ defmodule BeamjamWeb.RoomLive.Show.Player do
                 this.pendingPlaying = playing
                 this.trackPlaying(position || 0, playing)
 
-                if (song_id === this.songId && this.player) {
+                if (String(song_id) === String(this.songId) && this.player) {
                   // Same song, e.g. looping a one-song queue: restart if it ended.
                   if (this.ready && this.player.getPlayerState() === window.YT.PlayerState.ENDED) {
                     this.player.seekTo(position || 0, true)

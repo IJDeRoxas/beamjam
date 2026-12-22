@@ -42,7 +42,12 @@ defmodule BeamjamWeb.RoomLive.Show do
         </:actions>
       </.header>
 
-      <ShareModal.share_modal :if={@show_share} share_url={@share_url} />
+      <%!-- Keep the modal in a stable slot: inserting a keyed sibling before
+      #room-shortcuts makes morphdom move the player container, which reloads
+      the YouTube iframe and resets playback to 0. --%>
+      <div id="share-modal-slot">
+        <ShareModal.share_modal :if={@show_share} share_url={@share_url} />
+      </div>
 
       <div id="room-shortcuts" phx-hook=".RoomShortcuts" class="mt-6 grid gap-6 lg:grid-cols-2">
         <Player.player
