@@ -4,11 +4,26 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="csrf-token" content={get_csrf_token()} />
-    <meta
-      name="description"
-      content="Beamjam is a shared listening room: queue YouTube tracks together and keep everyone on the same beat."
-    />
+    <meta name="description" content={meta_description(assigns)} />
     <meta name="theme-color" content="#0b0e1a" />
+
+    <%!-- Open Graph / Twitter tags power link previews in Slack, Discord, iMessage, etc. --%>
+    <meta property="og:site_name" content="Beamjam" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={meta_title(assigns)} />
+    <meta property="og:description" content={meta_description(assigns)} />
+    <meta property="og:url" content={meta_url(assigns)} />
+    <meta property="og:image" content={meta_image(assigns)} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={meta_image_alt(assigns)} />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={meta_title(assigns)} />
+    <meta name="twitter:description" content={meta_description(assigns)} />
+    <meta name="twitter:image" content={meta_image(assigns)} />
+
+    <link rel="canonical" href={meta_url(assigns)} />
     <.live_title default="Shared listening rooms" suffix=" · Beamjam" phx-no-format>{assigns[:page_title]}</.live_title>
     <link rel="icon" href={~p"/favicon.ico"} sizes="any" />
     <link rel="icon" type="image/svg+xml" href={~p"/images/icon.svg"} />

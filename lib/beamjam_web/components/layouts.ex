@@ -207,6 +207,31 @@ defmodule BeamjamWeb.Layouts do
     |> String.upcase()
   end
 
+  # Social/link preview metadata (used by root.html.heex). Pages can override
+  # any of these by assigning :og_title, :og_description, :og_url, :og_image
+  # or :og_image_alt.
+  @default_meta_description "Beamjam is a shared listening room: queue YouTube tracks together and keep everyone on the same beat."
+
+  defp meta_title(assigns) do
+    assigns[:og_title] || assigns[:page_title] || "Shared listening rooms · Beamjam"
+  end
+
+  defp meta_description(assigns) do
+    assigns[:og_description] || @default_meta_description
+  end
+
+  defp meta_url(assigns) do
+    assigns[:og_url] || assigns[:share_url] || BeamjamWeb.Endpoint.url() <> "/"
+  end
+
+  defp meta_image(assigns) do
+    assigns[:og_image] || BeamjamWeb.Endpoint.url() <> "/images/og-image.png"
+  end
+
+  defp meta_image_alt(assigns) do
+    assigns[:og_image_alt] || "Beamjam: shared listening rooms"
+  end
+
   @doc """
   Shows the flash group with standard titles and content.
 

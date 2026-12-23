@@ -104,7 +104,11 @@ defmodule BeamjamWeb.RoomLive.Index do
 
   @impl true
   def mount(_params, _session, socket) do
-    {:ok, assign(socket, :page_title, "Rooms")}
+    {:ok,
+     assign(socket,
+       page_title: "Rooms",
+       og_description: "Browse your shared listening rooms on Beamjam."
+     )}
   end
 
   @impl true

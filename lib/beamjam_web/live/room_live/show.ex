@@ -138,6 +138,7 @@ defmodule BeamjamWeb.RoomLive.Show do
     current_song = Rooms.current_song(room)
     playlist = Rooms.list_playlist(room)
     presence_token = presence_token()
+    share_url = BeamjamWeb.Endpoint.url() <> ~p"/rooms/#{room.slug}"
 
     is_host =
       case socket.assigns.current_scope do
@@ -161,7 +162,12 @@ defmodule BeamjamWeb.RoomLive.Show do
       |> assign(:is_leader, leader?(presences, presence_token))
       |> assign(:is_host, is_host)
       |> assign(:room, room)
-      |> assign(:share_url, BeamjamWeb.Endpoint.url() <> ~p"/rooms/#{room.slug}")
+      |> assign(:share_url, share_url)
+      |> assign(:og_url, share_url)
+      |> assign(:og_title, room.name)
+      |> assign(:og_description, room_meta_description(room, current_song))
+      |> assign(:og_image, current_song && current_song.thumbnail_url)
+      |> assign(:og_image_alt, room_meta_image_alt(room, current_song))
       |> assign(:show_share, false)
       |> assign(:search_form, to_form(%{"query" => ""}, as: :search))
       |> assign(:search_query, "")
@@ -561,6 +567,18 @@ defmodule BeamjamWeb.RoomLive.Show do
   defp song_changed?(socket, song) do
     (socket.assigns.current_song && socket.assigns.current_song.id) != (song && song.id)
   end
+
+  # Link preview copy (Slack, Discord, iMessage...) for shared room links.
+  defp room_meta_description(room, %{title: title}) do
+    "Now playing \"#{title}\" in #{room.name} on Beamjam. Join the room and listen together."
+  end
+
+  defp room_meta_description(room, _current_song) do
+    "Join #{room.name} on Beamjam and listen together: queue YouTube tracks and keep everyone on the same beat."
+  end
+
+  defp room_meta_image_alt(room, %{title: title}), do: "#{title} · #{room.name} on Beamjam"
+  defp room_meta_image_alt(_room, _current_song), do: "Beamjam: shared listening rooms"
 
   defp merge_settings(current, updated) do
     %{

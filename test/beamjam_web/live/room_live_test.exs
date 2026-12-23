@@ -97,6 +97,27 @@ defmodule BeamjamWeb.RoomLiveTest do
       refute html =~ "youtube-shield"
     end
 
+    test "renders social preview metadata for shared links", %{room: room} do
+      song = room_song_fixture(room, %{title: "First song"})
+      base_url = BeamjamWeb.Endpoint.url()
+
+      html = build_conn() |> get(~p"/rooms/#{room.slug}") |> html_response(200)
+
+      assert html =~ ~s(property="og:title" content="#{room.name}")
+      assert html =~ ~s(property="og:image" content="#{song.thumbnail_url}")
+      assert html =~ ~s(property="og:url" content="#{base_url}/rooms/#{room.slug}")
+      assert html =~ "Now playing &quot;First song&quot;"
+    end
+
+    test "falls back to the branded preview image when nothing is playing", %{room: room} do
+      html = build_conn() |> get(~p"/rooms/#{room.slug}") |> html_response(200)
+
+      assert html =~
+               ~s(property="og:image" content="#{BeamjamWeb.Endpoint.url()}/images/og-image.png")
+
+      assert html =~ ~s(property="og:title" content="#{room.name}")
+    end
+
     test "renders the per-viewer blinds control for everyone", %{room: room} do
       {:ok, show_live, _html} = live(build_conn(), ~p"/rooms/#{room.slug}")
 
